@@ -11,6 +11,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'tracking/geometry.dart';
+export 'tracking/geometry.dart';
+
 // ==================================================
 // CONFIGURATION
 // ==================================================
@@ -47,13 +50,13 @@ Future<void> main() async {
 
   try {
     final token = await messaging.getToken();
-    debugPrint('AU GO FCM TOKEN: $token');
+    debugPrint('AU GO FCM token available: ${token?.isNotEmpty == true}');
   } catch (e) {
     debugPrint('FCM TOKEN ERROR: $e');
   }
 
-  messaging.onTokenRefresh.listen((token) {
-    debugPrint('AU GO FCM TOKEN REFRESHED: $token');
+  messaging.onTokenRefresh.listen((_) {
+    debugPrint('AU GO FCM token refreshed');
   });
 
   FirebaseMessaging.onMessage.listen((message) {
@@ -68,11 +71,6 @@ Future<void> main() async {
 // ==================================================
 // HELPERS
 // ==================================================
-
-double? toDouble(dynamic value) {
-  if (value == null) return null;
-  return double.tryParse(value.toString());
-}
 
 String formatIST(dynamic timestamp) {
   if (timestamp == null) return 'Not available';
@@ -120,73 +118,6 @@ int? calculateEtaMinutes(
   if (!minutes.isFinite) return null;
 
   return max(1, minutes.ceil());
-}
-
-double calculateDistanceKm(LatLng start, LatLng end) {
-  const earthRadiusKm = 6371.0;
-
-  final lat1 = start.latitude * pi / 180;
-  final lat2 = end.latitude * pi / 180;
-
-  final deltaLat = (end.latitude - start.latitude) * pi / 180;
-  final deltaLng = (end.longitude - start.longitude) * pi / 180;
-
-  final a =
-      pow(sin(deltaLat / 2), 2) +
-      cos(lat1) * cos(lat2) * pow(sin(deltaLng / 2), 2);
-
-  return earthRadiusKm * 2 * atan2(sqrt(a), sqrt(1 - a));
-}
-
-double distancePointToGpsSegmentMeters(LatLng point, LatLng start, LatLng end) {
-  final meanLatitude =
-      (start.latitude + end.latitude + point.latitude) / 3 * pi / 180;
-
-  final metersPerLongitudeDegree = 111320.0 * cos(meanLatitude);
-  const metersPerLatitudeDegree = 110540.0;
-
-  double x(double longitude) => longitude * metersPerLongitudeDegree;
-  double y(double latitude) => latitude * metersPerLatitudeDegree;
-
-  final px = x(point.longitude);
-  final py = y(point.latitude);
-
-  final ax = x(start.longitude);
-  final ay = y(start.latitude);
-
-  final bx = x(end.longitude);
-  final by = y(end.latitude);
-
-  final dx = bx - ax;
-  final dy = by - ay;
-
-  final lengthSquared = dx * dx + dy * dy;
-
-  if (lengthSquared == 0) {
-    return sqrt(pow(px - ax, 2) + pow(py - ay, 2));
-  }
-
-  final projection = ((px - ax) * dx + (py - ay) * dy) / lengthSquared;
-
-  final t = projection.clamp(0.0, 1.0);
-
-  final closestX = ax + t * dx;
-  final closestY = ay + t * dy;
-
-  return sqrt(pow(px - closestX, 2) + pow(py - closestY, 2));
-}
-
-LatLng? stopPosition(Map<String, dynamic> stop) {
-  final lat = toDouble(stop['latitude']);
-  final lng = toDouble(stop['longitude']);
-
-  if (lat == null || lng == null) return null;
-
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-    return null;
-  }
-
-  return LatLng(lat, lng);
 }
 
 // ==================================================
@@ -458,7 +389,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
         body: {'device_token': token, 'bus_id': busId, 'stop_id': stopId},
       );
 
-      debugPrint('AU GO REGISTRATION: ${response.data}');
+      debugPrint('AU GO registration status: ${response.status}');
 
       if (response.status != 200) {
         throw Exception('Registration failed. HTTP ${response.status}');
@@ -970,120 +901,38 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   // --------------------------------------------------
 
   void updateStopProgress(LatLng currentPosition, DateTime recordedAt) {
-    if (lastProcessedGpsAt != null &&
-        !recordedAt.isAfter(lastProcessedGpsAt!)) {
-      return;
-    }
+    final lastAt = lastProcessedGpsAt;
+    if (lastAt != null && !recordedAt.isAfter(lastAt)) return;
 
-    final previousPosition = previousBusPosition;
-    final routeStops = trackingStops;
-
-    if (routeStops.isEmpty) return;
-
-    final movementMeters = previousPosition == null
-        ? 0.0
-        : calculateDistanceKm(previousPosition, currentPosition) * 1000;
-
-    debugPrint('========== AU GO STOP DEBUG ==========');
-    debugPrint('Selected pickup ID: ${widget.selectedStopId}');
-    debugPrint('GPS: $currentPosition');
-    debugPrint('Movement: ${movementMeters.toStringAsFixed(1)}m');
-
+    final previous = previousBusPosition;
+    final elapsed = lastAt == null ? null : recordedAt.difference(lastAt);
     bool progressChanged = false;
 
-    // Always check the selected pickup, including the first GPS update.
-    final pickup = selectedStopData;
-
-    if (pickup == null) {
-      debugPrint('ERROR: Selected pickup not found!');
-    } else {
-      final pickupId = pickup['id'].toString();
-      final pickupPosition = stopPosition(pickup);
-
-      debugPrint('Pickup: ${pickup['stop_name']}');
-      debugPrint('Pickup ID: $pickupId');
-      debugPrint('Pickup coordinates: $pickupPosition');
-
-      if (pickupPosition == null) {
-        debugPrint('ERROR: Pickup coordinates are invalid!');
-      } else if (!crossedStopIds.contains(pickupId)) {
-        final currentDistance =
-            calculateDistanceKm(currentPosition, pickupPosition) * 1000;
-
-        final segmentDistance = previousPosition == null
-            ? double.infinity
-            : distancePointToGpsSegmentMeters(
-                pickupPosition,
-                previousPosition,
-                currentPosition,
-              );
-
-        debugPrint(
-          'YOUR PICKUP DISTANCE: ${currentDistance.toStringAsFixed(1)}m',
-        );
-
-        debugPrint('GPS PATH DISTANCE: ${segmentDistance.toStringAsFixed(1)}m');
-
-        // Current position check works even if the bus is stationary.
-        // GPS path check catches the bus passing between GPS updates.
-        if (currentDistance <= stopCurrentPositionRadiusMeters ||
-            segmentDistance <= stopCrossingRadiusMeters) {
-          crossedStopIds.add(pickupId);
-          progressChanged = true;
-
-          debugPrint('======================================');
-          debugPrint('AU GO PICKUP CROSSED!');
-          debugPrint('GREEN TICK: ${pickup['stop_name']}');
-          debugPrint('======================================');
-        }
-      } else {
-        debugPrint('Pickup was already crossed.');
-      }
-    }
-
-    // Check all remaining route stops independently.
-    for (final stop in routeStops) {
-      final stopId = stop['id'].toString();
-
-      if (crossedStopIds.contains(stopId)) continue;
-
+    // Independently check valid stops so joining a journey mid-route works.
+    // Proximity remains an estimate, not proof of road order or boarding.
+    for (final stop in trackingStops) {
+      final id = stop['id'].toString();
+      if (crossedStopIds.contains(id)) continue;
       final position = stopPosition(stop);
+      if (position == null) continue;
 
-      if (position == null) {
-        debugPrint('Invalid coordinates: ${stop['stop_name']}');
-        continue;
-      }
-
-      final currentDistance =
-          calculateDistanceKm(currentPosition, position) * 1000;
-
-      final segmentDistance = previousPosition == null
-          ? double.infinity
-          : distancePointToGpsSegmentMeters(
-              position,
-              previousPosition,
-              currentPosition,
-            );
-
-      if (currentDistance <= stopCurrentPositionRadiusMeters ||
-          segmentDistance <= stopCrossingRadiusMeters) {
-        crossedStopIds.add(stopId);
-        progressChanged = true;
-
-        debugPrint('AU GO STOP CROSSED: ${stop['stop_name']}');
+      if (hasReachedStop(
+        position,
+        currentPosition,
+        previous: previous,
+        elapsed: elapsed,
+        currentRadiusMeters: stopCurrentPositionRadiusMeters,
+        segmentRadiusMeters: stopCrossingRadiusMeters,
+      )) {
+        progressChanged = crossedStopIds.add(id) || progressChanged;
       }
     }
 
-    // Save the current GPS position AFTER checking the previous-to-current path.
     previousBusPosition = currentPosition;
     lastProcessedGpsAt = recordedAt;
-
     if (mounted && progressChanged) {
       setState(() {});
     }
-
-    debugPrint('Crossed IDs: $crossedStopIds');
-    debugPrint('======================================');
   }
   // --------------------------------------------------
   // RESET ETA WHEN NEXT STOP CHANGES
@@ -1416,6 +1265,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
     setState(() {
       busPosition = null;
+      previousBusPosition = null;
       busSpeedKmh = null;
       trackingActive = false;
       loadingLocation = false;
@@ -1561,7 +1411,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       setState(() {
         busPosition = newPosition;
-        busSpeedKmh = speedMps == null ? null : speedMps * 3.6;
+        busSpeedKmh = speedMps == null || speedMps < 0 ? null : speedMps * 3.6;
         lastUpdated = recordedAt.toIso8601String();
         trackingActive = true;
         loadingLocation = false;

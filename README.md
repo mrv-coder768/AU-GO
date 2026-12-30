@@ -183,7 +183,9 @@ The above results represent developer testing and reported field observations. I
 
 The current pilot testing scope is strictly limited to **Bus No. 18**.
 
-Although the system contains configurations for buses 11, 18, 44, 56 and 63, the remaining
+Although the system contains configurations for buses 11, 18, 44, 56 and 63, the remaining buses have not been separately field-validated.
+
+For independent verification, see [TESTING.md](TESTING.md) and [release verification and backend audit instructions](docs/VERIFICATION.md).
 
 ## Application Screenshots
 
