@@ -43,7 +43,9 @@ class LiveSpeed {
     if (last == null || previous == null) return 0;
     final elapsed = at.difference(last);
     if (elapsed > const Duration(seconds: 15) ||
-        elapsed < const Duration(seconds: 1)) return 0;
+        elapsed < const Duration(seconds: 1)) {
+      return 0;
+    }
 
     final metres = calculateDistanceKm(previous, point) * 1000;
     final seconds = elapsed.inMilliseconds / 1000;
@@ -59,6 +61,7 @@ class LiveSpeed {
     }
     if (mps <= 3 / 3.6) return 0;
     // A large reported spike must also be supported by actual displacement.
-    return math.min(mps, measured * 1.25) * 3.6;
+    _kmh = math.min(mps, measured * 1.25) * 3.6;
+    return _kmh;
   }
 }
