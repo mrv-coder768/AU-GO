@@ -1071,6 +1071,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
               'route_id': widget.routeId,
               'bus_id': widget.busId,
               'status': 'active',
+              if (const bool.fromEnvironment('AU_GO_MANUAL_TRIPS'))
+                'manual_trip': true,
               'started_at': DateTime.now().toUtc().toIso8601String(),
             })
             .select('id')

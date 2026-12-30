@@ -28,7 +28,7 @@ Use matching Firebase configuration for staging. Missing configuration displays 
 
 - Check that the assigned driver can read their active trips and write only that trip's GPS. Enforce active status, assignment and monotonic timestamps on the server. Client checks alone cannot cancel an in-flight write.
 - The student now reads the active trip ID and its bus_locations row. Verify RLS in staging with a student session. Restrict visibility to authorized riders, fresh active locations and necessary columns. Deny historical and off-trip reads. Confirm the existing live row for older clients still works.
-- Review the morning cron and its function together. The previous schedule runs at 10 AM IST while its function uses 09:20 and resets all live rows. Scope cleanup to expired scheduled trips and their own locations before allowing manual trips across the cutoff.
+- The live job and function both use 10 AM IST Monday through Saturday. They currently cannot distinguish a manual trip from a scheduled one. Check the staging procedure below.
 - Validate request volume. Each GPS upload now checks trip ownership and each live student poll can make two reads. Measure before expanding beyond Bus 18.
 
 ## Two-device test record
@@ -47,3 +47,11 @@ Record build SHA, time in IST, result and redacted observations. No GPS traces, 
 | Cross 10 AM IST | Only intended scheduled trips close | Pending |
 
 After an offline finish, force-close and reopen the dashboard. A remaining server trip must offer Resume or Finish with sharing paused. Choose Finish to reconcile it. GPS timestamps currently reflect receipt by the driver task, not hardware fix time.
+
+## Staging only • manual trips across the cutoff
+
+1. In an isolated staging database with equivalent policies and synthetic data, inspect and apply [the SQL proposal](../supabase/pilot/manual_trips.sql). It is outside automatic migrations. Keep the current function definition for rollback.
+2. Run [timing scenarios](../supabase/pilot/cutoff_cases.sql). These check the predicate only. Separately run the scheduled function against synthetic trips and confirm that it closes only eligible rows.
+3. For the driver only, add `--dart-define=AU_GO_MANUAL_TRIPS=true` to the run or build command after the database change. Without the flag clients use the existing schema and morning cutoff. Existing trips keep their original behavior. Start a new trip to test the flag.
+4. Test both versions of the student app with active, finished and stale trips. The new student client needs the trip-specific write, even when the legacy live write succeeds. Check both tables. The current access model still permits anonymous reads. Restrict access to authorized riders before broad deployment.
+5. Manual trips require explicit Finish. Establish a transport staff procedure for abandoned trips and test it before enabling this flag. Disabling the flag affects new trips only. Reconcile existing manual trips before reverting database changes.
