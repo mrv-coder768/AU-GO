@@ -1,0 +1,59 @@
+name: Bus 18 Android pilot
+on:
+  push:
+    branches: [test/bus-18-pilot]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [busmate_app, busmate_driver]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - name: Collect Android verification tool
+        if: matrix.app == 'busmate_app'
+        run: |
+          jar=$(find "$ANDROID_HOME/build-tools" -name apksigner.jar | sort -V | tail -1)
+          cp "$jar" "$RUNNER_TEMP/apksigner.jar"
+          sha256sum "$RUNNER_TEMP/apksigner.jar"
+      - uses: actions/upload-artifact@v4
+        if: matrix.app == 'busmate_app'
+        with:
+          name: android-verifier
+          path: ${{ runner.temp }}/apksigner.jar
+          retention-days: 1
+      - run: flutter pub get
+      - name: Build isolated test package
+        run: |
+          keytool -genkeypair -alias test -keystore "$RUNNER_TEMP/test.p12" -storepass temporary -keypass temporary -dname "CN=AU GO Pilot Test" -keyalg RSA -keysize 2048 -validity 365
+          export AUGO_STORE="$RUNNER_TEMP/test.p12" AUGO_ALIAS=test AUGO_PASSWORD=temporary
+          flutter build apk --release --build-name=1.1.0-pilot18 --build-number=18 --dart-define=SUPABASE_URL=https://kqieevynsnrjwtmbrjun.supabase.co --dart-define=AU_GO_MANUAL_TRIPS=true
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$signer" verify --verbose "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-pilot18
+          path: ${{ matrix.app }}/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 2
+          compression-level: 0
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test

@@ -3,9 +3,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_map/flutter_map.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide toDouble;
@@ -23,8 +22,7 @@ export 'tracking/geometry.dart';
 
 const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 
-const String supabasePublishableKey =
-    String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+String supabasePublishableKey = '';
 
 final supabase = Supabase.instance.client;
 
@@ -39,15 +37,33 @@ const Color muted = Color(0xFF667085);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (Uri.tryParse(supabaseUrl)?.scheme != 'https' ||
-      !supabasePublishableKey.startsWith('sb_publishable_')) {
-    runApp(const MaterialApp(
-      home: Scaffold(
-        body: Center(child: Text('Missing AU GO configuration. Contact transport support.')),
-      ),
-    ));
+  try {
+    supabasePublishableKey = (await rootBundle.loadString('assets/bus18-client.txt')).trim();
+  } catch (_) {
+    supabasePublishableKey = '';
+  }
+  if (!supabasePublishableKey.startsWith('sb_publishable_')) {
+    runApp(MaterialApp(home: Scaffold(body: SafeArea(child: Center(
+      child: Padding(padding: const EdgeInsets.all(24), child: TextField(
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: const InputDecoration(
+          labelText: 'Bus 18 pilot setup',
+          helperText: 'Enter only the project publishable key and tap Done.',
+        ),
+        onSubmitted: (value) {
+          if (!value.trim().startsWith('sb_publishable_')) return;
+          supabasePublishableKey = value.trim();
+          unawaited(launchPilot());
+        },
+      )),
+    )))));
     return;
   }
+  await launchPilot();
+}
+
+Future<void> launchPilot() async {
 
   await Supabase.initialize(
     url: supabaseUrl,
@@ -232,16 +248,9 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
   bool loadingBuses = true;
   bool loadingStops = false;
-  bool registeringDevice = false;
-  bool wantsAlerts = false;
+  bool get registeringDevice => false;
   bool refreshing = false;
-  StreamSubscription<RemoteMessage>? foregroundMessages;
 
-  @override
-  void dispose() {
-    foregroundMessages?.cancel();
-    super.dispose();
-  }
 
   @override
   void initState() {
@@ -261,7 +270,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       final response = await supabase
           .from('buses')
-          .select('bus_id')
+          .select('bus_id').eq('bus_id', '18')
           .eq('is_active', true).timeout(const Duration(seconds: 12));
 
       final result = response
@@ -281,7 +290,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       final restoreBus = savedBus != null && result.contains(savedBus)
           ? savedBus
-          : null;
+          : (result.contains('18') ? '18' : null);
 
       setState(() {
         buses = result;
@@ -387,64 +396,6 @@ class _StudentHomePageState extends State<StudentHomePage> {
     }
   }
 
-  Future<bool> registerStudentDevice({
-    required String busId,
-    required String stopId,
-  }) async {
-    try {
-      await Firebase.initializeApp().timeout(const Duration(seconds: 6));
-      final messaging = FirebaseMessaging.instance;
-      final permission = await messaging.requestPermission();
-      if (permission.authorizationStatus != AuthorizationStatus.authorized &&
-          permission.authorizationStatus != AuthorizationStatus.provisional) {
-        throw StateError('Notifications unavailable');
-      }
-      if (!mounted) return false;
-      foregroundMessages ??= FirebaseMessaging.onMessage.listen((message) {
-        if (!mounted) return;
-        final body = message.notification?.body;
-        if (body != null && body.isNotEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(body)));
-        }
-      });
-      final token = await messaging.getToken().timeout(const Duration(seconds: 8));
-
-      if (token == null || token.isEmpty) {
-        throw Exception('Firebase device token is unavailable.');
-      }
-
-      final response = await supabase.functions.invoke(
-        'register-student-device',
-        body: {'device_token': token, 'bus_id': busId, 'stop_id': stopId},
-      ).timeout(const Duration(seconds: 10));
-
-      if (response.status != 200) {
-        throw Exception('Registration failed. HTTP ${response.status}');
-      }
-
-      if (response.data is Map && response.data['success'] != true) {
-        throw Exception(
-          response.data['error']?.toString() ?? 'Device registration failed.',
-        );
-      }
-
-      return true;
-    } catch (e) {
-
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pickup alerts unavailable. You can still track the bus.'),
-            duration: Duration(seconds: 5),
-          ),
-        );
-      }
-
-      return false;
-    }
-  }
-
   Future<void> trackMyBus() async {
     if (selectedBus == null || selectedStop == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -462,12 +413,6 @@ class _StudentHomePageState extends State<StudentHomePage> {
     final route = List<Map<String, dynamic>>.of(stops);
     final selection = route.where((s) => s['id'].toString() == stop);
     if (selection.isEmpty || loadingStops || refreshing) return;
-    if (wantsAlerts) {
-      setState(() => registeringDevice = true);
-      unawaited(registerStudentDevice(busId: bus, stopId: stop).whenComplete(() {
-        if (mounted) setState(() => registeringDevice = false);
-      }));
-    }
 
     Navigator.push(
       context,
@@ -765,11 +710,8 @@ class _StudentHomePageState extends State<StudentHomePage> {
                       ),
                     ),
                     const SizedBox(height: 18),
-                    CheckboxListTile(
-                      title: const Text('Register this device for pickup alerts'),
-                      subtitle: const Text('Shares your notification token and stop. Unchecking does not cancel earlier registrations.'),
-                      value: wantsAlerts,
-                      onChanged: registeringDevice ? null : (v) => setState(() => wantsAlerts = v ?? false),
+                    const Text('Bus 18 pilot  •  Live GPS only. Pickup alerts are off.',
+                      textAlign: TextAlign.center, style: TextStyle(color: muted),
                     ),
                   ],
                 ),

@@ -5,6 +5,7 @@ import 'trip_gate.dart';
 import 'fix_policy.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -18,7 +19,7 @@ import 'package:http/http.dart' as http;
 
 const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 
-const String supabaseKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+String supabaseKey = '';
 
 final supabase = Supabase.instance.client;
 
@@ -26,7 +27,7 @@ final supabase = Supabase.instance.client;
 // BUS LOGIN CONFIGURATION
 // --------------------------------------------------
 
-const List<String> validBuses = ['11', '18', '44', '56', '63'];
+const List<String> validBuses = ['18'];
 
 String emailForBus(String busNumber) {
   return 'bus$busNumber@augo.app';
@@ -159,6 +160,7 @@ class BusMateTaskHandler extends TaskHandler {
 
     if (message['type'] == 'configure') {
       gate.setTrip(message['tripId']?.toString());
+      supabaseKey = message['clientKey']?.toString() ?? '';
       accessToken = message['accessToken']?.toString();
       refreshToken = message['refreshToken']?.toString();
 
@@ -172,7 +174,7 @@ class BusMateTaskHandler extends TaskHandler {
           refreshToken != null &&
           refreshToken!.isNotEmpty &&
           driverId != null &&
-          busId != null &&
+          busId == '18' &&
           routeId != null;
 
       syncStream();
@@ -427,15 +429,33 @@ class BusMateTaskHandler extends TaskHandler {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (Uri.tryParse(supabaseUrl)?.scheme != 'https' ||
-      !supabaseKey.startsWith('sb_publishable_')) {
-    runApp(const MaterialApp(
-      home: Scaffold(
-        body: Center(child: Text('Missing AU GO configuration. Contact transport support.')),
-      ),
-    ));
+  try {
+    supabaseKey = (await rootBundle.loadString('assets/bus18-client.txt')).trim();
+  } catch (_) {
+    supabaseKey = '';
+  }
+  if (!supabaseKey.startsWith('sb_publishable_')) {
+    runApp(MaterialApp(home: Scaffold(body: SafeArea(child: Center(
+      child: Padding(padding: const EdgeInsets.all(24), child: TextField(
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: const InputDecoration(
+          labelText: 'Bus 18 pilot setup',
+          helperText: 'Enter only the project publishable key and tap Done.',
+        ),
+        onSubmitted: (value) {
+          if (!value.trim().startsWith('sb_publishable_')) return;
+          supabaseKey = value.trim();
+          unawaited(launchPilot());
+        },
+      )),
+    )))));
     return;
   }
+  await launchPilot();
+}
+
+Future<void> launchPilot() async {
 
   FlutterForegroundTask.initCommunicationPort();
 
@@ -591,7 +611,7 @@ class DriverLoginScreen extends StatefulWidget {
 }
 
 class _DriverLoginScreenState extends State<DriverLoginScreen> {
-  final busController = TextEditingController();
+  final busController = TextEditingController(text: '18');
   final passwordController = TextEditingController();
 
   bool loading = false;
@@ -930,6 +950,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
     FlutterForegroundTask.sendDataToTask({
       'type': 'configure',
+      'clientKey': supabaseKey,
       'tripId': finishing || endPending || needsResume ? null : currentTripId,
       'accessToken': session.accessToken,
       'refreshToken': session.refreshToken,
@@ -1063,6 +1084,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
   // START TRIP - DUPLICATE PROTECTION
 
   Future<void> startTrip() async {
+    if (widget.busId != '18') return;
     if (starting || (tripStarted && !needsResume) || finishing || endPending) return;
 
     changes++;

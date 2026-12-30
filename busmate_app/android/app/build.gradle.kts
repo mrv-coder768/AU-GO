@@ -1,7 +1,6 @@
 
 plugins {
     id("com.android.application")
-    id("com.google.gms.google-services")
 
     // Flutter Gradle Plugin must be applied after Android and Kotlin plugins.
     id("dev.flutter.flutter-gradle-plugin")
@@ -18,7 +17,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.busmate_app"
+        applicationId = "com.example.busmate_app.pilot18"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
