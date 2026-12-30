@@ -3,7 +3,7 @@
 ## What is verified
 
 The initial release is a hackathon Android pilot, not a Play Store production release.
-GitHub Actions run [52707260793](https://github.com/mrv-coder768/AU-GO/actions/runs/52707260793) recorded 25 student tests and 19 driver tests passing at commit `c30b0c4`. The 15 field results are developer-reported. Bus 18 is the pilot; other buses have not been individually field-validated.
+GitHub Actions run [52707260793](https://github.com/mrv-coder768/AU-GO/actions/runs/52707260793) recorded 25 student tests and 19 driver tests passing at commit `c30b0c4`. The subsequent [CI run 52715198059](https://github.com/mrv-coder768/AU-GO/actions/runs/52715198059) verified 54 tests (35 student and 19 driver) at `a658b31`. The 15 field results are developer-reported. Bus 18 is the pilot; other buses have not been individually field-validated.
 
 ## APK signatures
 
@@ -34,6 +34,19 @@ The two committed Gradle release configurations use the debug signing configurat
 The repository does not yet contain the authoritative Supabase migrations or deployed Edge Function source. RLS cannot be established by client code alone. Run the read-only catalog audit in [security-audit.sql](../supabase/security-audit.sql) in the owner's Supabase SQL editor. Review the results for private identifiers before sharing. It does not retrieve actual student tokens, GPS locations, credentials or driver records, and it makes no database changes.
 
 Export the authoritative schema, policies, function definitions and sanitized deployment configuration separately when available. Never publish production keys, credentials, tokens or live student/driver data. Exercise access with anon and a designated test driver account in a staging environment, including denied cross-driver writes; role grants alone do not prove row-level isolation.
+
+### Previously reported database checks
+
+The project owner supplied these SQL results during development. They have no independently verified execution timestamp and may differ from the current deployment.
+
+| Check | Reported observation |
+|---|---|
+| RLS flags | Enabled on all 14 listed public application tables |
+| Anonymous role | Five bus rows visible. No driver or student-device read privilege, GPS upload or trip creation |
+| Active trips | Partial unique index on bus_id for active trips. Duplicate query returned no rows |
+| Driver trip edits | Column update privileges limited to status and ended_at |
+
+For a fresh check, run [pilot-summary.sql](../supabase/pilot-summary.sql) as the project owner. Record the UTC time, staging or production environment and aggregate output. A missing object or missing role should be investigated. Privilege checks describe grants, not the records that RLS permits. Test row isolation separately in staging. Do not paste account details, policy literals, driver locations or device tokens into public evidence.
 
 ## GPS progress limitations
 

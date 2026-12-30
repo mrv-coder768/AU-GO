@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' hide toDouble;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tracking/geometry.dart';
+import 'tracking/tracking_labels.dart';
 export 'tracking/geometry.dart';
 
 // ==================================================
@@ -777,6 +778,7 @@ class BusTrackingPage extends StatefulWidget {
 
 class _BusTrackingPageState extends State<BusTrackingPage> {
   final MapController mapController = MapController();
+  TrackingLabels get labels => TrackingLabels(demo: widget.demoMode);
 
   Timer? refreshTimer;
 
@@ -1465,13 +1467,13 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       String label;
 
       if (isCrossed && isSelected) {
-        label = 'YOUR PICKUP Ã¢Å“â€œ';
+        label = 'YOUR PICKUP \u2713';
       } else if (isCrossed) {
-        label = '${stop['stop_name']} Ã¢Å“â€œ';
+        label = '${stop['stop_name']} \u2713';
       } else if (isNext && isSelected) {
-        label = 'YOUR PICKUP Ã¢â‚¬Â¢ NEXT';
+        label = 'YOUR PICKUP \u2022 NEXT';
       } else if (isNext) {
-        label = '${stop['stop_name']} Ã¢â‚¬Â¢ NEXT';
+        label = '${stop['stop_name']} \u2022 NEXT';
       } else if (isSelected) {
         label = 'YOUR PICKUP';
       } else {
@@ -1534,8 +1536,10 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     String supporting;
 
     if (busPosition == null) {
-      headline = 'Waiting for bus GPS';
-      supporting = 'The next stop will appear when live GPS is available.';
+      headline = widget.demoMode ? 'Preparing demo' : 'Waiting for bus GPS';
+      supporting = widget.demoMode
+          ? 'Waiting for the simulated route.'
+          : 'The next stop will appear when live GPS is available.';
     } else if (nextStop == null) {
       headline = 'Route completed';
       supporting = 'The bus has crossed all route stops.';
@@ -1558,7 +1562,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       headline = '$estimatedArrivalMinutes min';
       supporting =
           'Estimated time to reach $nextName - '
-          '${roadDistanceKm!.toStringAsFixed(1)} km by road';
+          '${labels.distance(roadDistanceKm!)}';
     }
 
     return Container(
@@ -1663,9 +1667,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
             ],
           ),
           const SizedBox(height: 10),
-          const Text(
-            'ETA uses OpenStreetMap road distance and the latest available bus speed. Live traffic is not included.',
-            style: TextStyle(color: muted, fontSize: 10, height: 1.4),
+          Text(
+            labels.etaNote,
+            style: const TextStyle(color: muted, fontSize: 10, height: 1.4),
           ),
           if (routeLoading) ...[
             const SizedBox(height: 12),
@@ -1740,12 +1744,12 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.demoMode ? 'DEMO MODE - SIMULATED' : 'Bus ${widget.busId}',
+              widget.demoMode ? 'Demo ride' : 'Bus ${widget.busId}',
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
-            const Text(
-              'AU GO Ã¢â‚¬Â¢ LIVE TRACKING',
-              style: TextStyle(
+            Text(
+              labels.subtitle,
+              style: const TextStyle(
                 fontSize: 9,
                 letterSpacing: 1,
                 color: Color(0xFFD7E0E9),
@@ -1755,7 +1759,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Refresh location',
+            tooltip: widget.demoMode ? 'Advance demo' : 'Refresh location',
             onPressed: loadBusLocation,
             icon: const Icon(Icons.refresh),
           ),
@@ -1861,7 +1865,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
                         ),
                         const SizedBox(width: 7),
                         Text(
-                          trackingActive ? 'LIVE GPS' : 'WAITING FOR GPS',
+                          labels.gpsBadge(trackingActive),
                           style: const TextStyle(
                             color: navy,
                             fontSize: 11,
@@ -1959,9 +1963,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                trackingActive
-                                    ? 'Live tracking is active'
-                                    : 'Waiting for an active bus location',
+                                labels.status(trackingActive),
                                 style: const TextStyle(
                                   color: navy,
                                   fontSize: 13,
@@ -1998,7 +2000,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
                   const Center(
                     child: Text(
-                      'AU GO Ã¢â‚¬Â¢ Anurag University Transport',
+                      'AU GO \u2022 Anurag University Transport',
                       style: TextStyle(color: Color(0xFF98A2B3), fontSize: 10),
                     ),
                   ),
