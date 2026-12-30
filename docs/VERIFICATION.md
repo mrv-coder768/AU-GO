@@ -3,7 +3,7 @@
 ## What is verified
 
 The initial release is a hackathon Android pilot, not a Play Store production release.
-GitHub Actions run [52707260793](https://github.com/mrv-coder768/AU-GO/actions/runs/52707260793) recorded 25 student tests and 19 driver tests passing at commit `c30b0c4`. The subsequent [CI run 52715198059](https://github.com/mrv-coder768/AU-GO/actions/runs/52715198059) verified 54 tests (35 student and 19 driver) at `a658b31`. The 15 field results are developer-reported. Bus 18 is the pilot; other buses have not been individually field-validated.
+GitHub Actions run [52707260793](https://github.com/mrv-coder768/AU-GO/actions/runs/52707260793) recorded 25 student tests and 19 driver tests passing at commit `c30b0c4`. The subsequent [CI run 52715198059](https://github.com/mrv-coder768/AU-GO/actions/runs/52715198059) verified 54 tests (35 student and 19 driver) at `a658b31`. [CI run 52716372028](https://github.com/mrv-coder768/AU-GO/actions/runs/52716372028) at `a0d01a4` passed 37 student tests and 19 driver tests (56 total), including two label checks. The 15 field results are developer-reported. Bus 18 is the pilot; other buses have not been individually field-validated.
 
 ## APK signatures
 

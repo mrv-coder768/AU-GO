@@ -2,14 +2,14 @@
 
 ## 1. Testing Summary
 
-Automated baseline at `a658b31` from [CI run 52715198059](https://github.com/mrv-coder768/AU-GO/actions/runs/52715198059). Later source changes are tracked in [GitHub Actions](https://github.com/mrv-coder768/AU-GO/actions). Manual checks are reported separately.
+Automated baseline at `a0d01a4` from [CI run 52716372028](https://github.com/mrv-coder768/AU-GO/actions/runs/52716372028). Later source changes are tracked in [GitHub Actions](https://github.com/mrv-coder768/AU-GO/actions). Manual checks are reported separately.
 
 | Testing category | Count |
 |---|---:|
-| Student application automated tests | 35 |
+| Student application automated tests | 37 |
 | Driver application automated tests | 19 |
 | Manual and field tests (developer-reported) | 15 |
-| Automated tests passed | 54 |
+| Automated tests passed | 56 |
 | Deferred tests | 1 |
 
 ## 2. Automated Testing

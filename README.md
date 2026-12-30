@@ -136,13 +136,13 @@ AU GO has undergone automated testing, manual functional testing and developer-r
 
 ### Automated Testing
 
-[CI run 52715198059](https://github.com/mrv-coder768/AU-GO/actions/runs/52715198059) at `a658b31` verified the following baseline. The [Actions tab](https://github.com/mrv-coder768/AU-GO/actions) shows subsequent runs. These tests cover source code. The published v1.0.0 APKs predate the GPS and demo-label changes.
+[CI run 52716372028](https://github.com/mrv-coder768/AU-GO/actions/runs/52716372028) at `a0d01a4` verified the following baseline. The [Actions tab](https://github.com/mrv-coder768/AU-GO/actions) shows subsequent runs. These tests cover source code. The published v1.0.0 APKs predate the GPS and demo-label changes.
 
 | Application | Tests Passed |
 |---|---|
-| Student Application | 35/35 |
+| Student Application | 37/37 |
 | Driver Application | 19/19 |
-| Total | 54/54 |
+| Total | 56/56 |
 
 ### Manual Functional and Field Testing (developer-reported)
 
@@ -169,7 +169,7 @@ AU GO has undergone automated testing, manual functional testing and developer-r
 
 | Category | Result |
 |---|---|
-| Automated Tests Passed at `a658b31` | 54 |
+| Automated Tests Passed at `a0d01a4` | 56 |
 | Manual and Field Tests Passed | 15 |
 | Reported Failed Tests | 0 |
 | Deferred Tests | 1 |
