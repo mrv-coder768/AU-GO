@@ -1,122 +1,185 @@
-﻿# AU GO
+# AU GO — Smart University Bus Tracking System
 
-![Flutter](https://img.shields.io/badge/Flutter-Mobile-blue)
-![Supabase](https://img.shields.io/badge/Supabase-Backend-green)
-![Platform](https://img.shields.io/badge/Platform-Android-brightgreen)
-![Tests](https://img.shields.io/badge/Tests-44%20Passed-success)
+**Track Smart. Travel Better.**
 
-## Smart University Bus Tracking System
+AU GO is a smart campus transportation solution developed for Anurag University to improve the daily commuting experience of students through real-time bus tracking, estimated arrival times, intelligent notifications and digital trip management.
 
-AU GO is a campus transportation solution developed for
-Anurag University to improve the daily student commute
-through GPS tracking, estimated arrival times and notifications.
+**Version:** v1.0.0  
+**Platform:** Android  
+**Pilot Testing:** Bus No. 18  
+**Release Status:** Published
 
-## Applications
+---
 
-### AU GO Student
-- Live bus location tracking
-- Estimated arrival times
-- Pickup stop selection
-- Crossed stop indicators
-- Saved bus preferences
-- Push notification integration
-- Interactive simulated demo mode
+## Problem Statement
 
-### AU GO Driver
-- Secure driver authentication
-- Background GPS tracking
-- Trip management
-- Automatic location updates
-- GPS accuracy validation
-- Live tracking status
+University students often face difficulties while waiting for their college buses due to uncertain arrival times, traffic delays and limited communication between drivers and students.
 
-## Download
+Traditional transportation systems lack real-time visibility, resulting in unnecessary waiting, missed buses and inconvenience for daily commuters.
 
-Android APKs will be available on the
-[GitHub Releases page](https://github.com/mrv-coder768/AU-GO/releases).
+## Proposed Solution
+
+AU GO connects students and bus drivers through a centralized cloud-based transportation platform.
+
+The driver application transmits GPS location data to the backend, while the student application displays bus movement, estimated arrival times and pickup stop information.
+
+The system is designed to reduce waiting time, improve transportation visibility and provide a more reliable commuting experience.
+
+---
+
+## Download Applications
+
+| Application | Version | Size | Download |
+|---|---|---|---|
+| AU GO Student | v1.0.0 | 52.6 MB | [Download APK](https://github.com/mrv-coder768/AU-GO/releases/download/v1.0.0/AU-GO-Student.apk) |
+| AU GO Driver | v1.0.0 | 53.8 MB | [Download APK](https://github.com/mrv-coder768/AU-GO/releases/download/v1.0.0/AU-GO-Driver.apk) |
+
+[View Official GitHub Release](https://github.com/mrv-coder768/AU-GO/releases/tag/v1.0.0)
+
+---
+
+## Student Application Features
+
+- Real-time GPS bus tracking.
+- Interactive map with bus location.
+- Estimated bus arrival times.
+- Pickup stop selection.
+- Bus stop progress and crossed-stop indicators.
+- Persistent bus and pickup preferences.
+- Firebase push notification integration.
+- Pickup arrival alerts.
+- Internet disconnection and recovery handling.
+- Interactive simulated tracking demo.
+- Student-friendly mobile interface.
+
+## Driver Application Features
+
+- Authenticated driver login.
+- Assigned bus and route identification.
+- Real-time GPS location transmission.
+- Background GPS tracking.
+- Trip start and completion management.
+- Automatic GPS location updates.
+- GPS accuracy validation.
+- Persistent authentication sessions.
+- Invalid credential rejection.
+- Network error handling.
+- Secure logout.
+
+---
+
+## System Architecture
+
+```text
+             AU GO DRIVER APP
+                     |
+              GPS Location Data
+                     |
+                     v
+          SUPABASE CLOUD BACKEND
+          PostgreSQL Database
+          Authentication and RLS
+                     |
+                     v
+             AU GO STUDENT APP
+                     |
+          +----------+----------+
+          |          |          |
+       Live Map     ETA    Notifications
+          |          |          |
+    OpenStreetMap   OSRM    Firebase FCM
+```
+
+The driver application collects GPS coordinates and uploads location information to Supabase. The student application retrieves bus location information and displays it on an interactive map.
+
+OSRM supports road routing and distance estimation, while Firebase Cloud Messaging provides notification functionality.
+
+---
 
 ## Technology Stack
 
 | Component | Technology |
 |---|---|
-| Frontend | Flutter and Dart |
+| Frontend | Flutter |
+| Programming Language | Dart |
 | Backend | Supabase |
 | Database | PostgreSQL |
 | Authentication | Supabase Auth |
+| Database Security | Row Level Security |
 | Notifications | Firebase Cloud Messaging |
 | Maps | OpenStreetMap |
 | Routing | OSRM |
-| Location | Device GPS |
+| Location Services | GPS |
+| Version Control | Git and GitHub |
+| Testing | Flutter Test and Manual Testing |
 
-## System Architecture
+---
 
-Driver App --> Supabase --> Student App
+## Innovation and Key Highlights
 
-The driver application uploads GPS coordinates to Supabase.
-The student application retrieves bus locations and calculates
-estimated arrival times.
+- Dedicated applications for students and drivers.
+- Real-time transportation visibility.
+- GPS-based estimated arrival times.
+- Personalized pickup point tracking.
+- Background location transmission.
+- Intelligent bus stop progress detection.
+- Simulated tracking mode for independent evaluation.
+- Cloud-based architecture designed for future expansion.
+- Open-source mapping and routing technologies.
 
-## Repository Structure
+---
 
-- busmate_app/ - Student Flutter application
-- busmate_driver/ - Driver Flutter application
+## Hybrid Testing Results
 
-## Testing
+AU GO has undergone automated testing, manual functional testing and developer-reported field testing.
 
-- Student application: 25 automated tests passed
-- Driver application: 19 automated tests passed
-- Total: 44 automated tests passed
-- Android release builds generated successfully
-- Simulated tracking demo verified
+### Automated Testing
 
-Real-world GPS tracking and notification delivery require
-further end-to-end validation.
-### Hybrid Testing Scope
+| Application | Tests Passed |
+|---|---|
+| Student Application | 25/25 |
+| Driver Application | 19/19 |
+| Total | 44/44 |
 
-- Pilot testing is limited to Bus No. 18.
-- 44 automated tests passed across both applications.
-- Buses 11, 44, 56 and 63 have not been individually validated.
-- Real-world GPS tracking and notification validation for Bus 18 are pending.
-- Wider deployment will proceed after successful pilot testing.
+### Manual Functional and Field Testing
 
-## Getting Started
+| Test ID | Test Scenario | Result |
+|---|---|---|
+| HT-01 | Driver authentication | PASS |
+| HT-02 | Driver dashboard verification | PASS |
+| HT-03 | Student bus and route selection | PASS |
+| HT-04 | Saved bus and pickup preferences | PASS |
+| HT-05 | Tracking time restriction | DEFERRED |
+| HT-06 | Simulated GPS tracking demo | PASS |
+| HT-07 | Driver session persistence | PASS |
+| HT-08 | Internet disconnection and recovery | PASS |
+| HT-09 | Invalid driver credentials | PASS |
+| HT-10 | Invalid bus number validation | PASS |
+| HT-11 | Driver logout security | PASS |
+| HT-12 | Student notification permissions | PASS |
+| HT-13 | Real-world GPS tracking | PASS |
+| HT-14 | Background GPS tracking | PASS |
+| HT-15 | Real-world ETA accuracy | PASS |
+| HT-16 | Notification delivery | PASS |
 
-Clone the repository:
+### Overall Testing Summary
 
-```bash
-git clone https://github.com/mrv-coder768/AU-GO.git
-cd AU-GO
-```
+| Category | Result |
+|---|---|
+| Automated Tests Passed | 44 |
+| Manual and Field Tests Passed | 15 |
+| Total Tests Passed | 59 |
+| Reported Failed Tests | 0 |
+| Deferred Tests | 1 |
+| Pass Rate Among Completed Tests | 100% |
+| Android Release Builds | Successful |
 
-Run the student application:
+The above results represent developer testing and reported field observations. Independent hybrid testing and official scoring by hackathon evaluators are pending.
 
-```bash
-cd busmate_app
-flutter pub get
-flutter run
-```
+---
 
-Run the driver application from the repository root:
+## Hybrid Testing Scope
 
-```bash
-cd busmate_driver
-flutter pub get
-flutter run
-```
+The current pilot testing scope is strictly limited to **Bus No. 18**.
 
-A configured backend and authorized driver account are required
-for live tracking.
-
-## Security
-
-- Supabase Row Level Security
-- Authenticated driver access
-- Restricted database write permissions
-- GPS input validation
-
-## Project Vision
-
-Making university transportation smarter, more predictable
-and more accessible for students.
-
-Built for Anurag University.
+Although the system contains configurations for buses 11, 18, 44, 56 and 63, the remaining
