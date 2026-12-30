@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' hide toDouble;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tracking/geometry.dart';
+import 'tracking/live_fix.dart';
 import 'tracking/tracking_labels.dart';
 export 'tracking/geometry.dart';
 
@@ -19,10 +20,10 @@ export 'tracking/geometry.dart';
 // CONFIGURATION
 // ==================================================
 
-const String supabaseUrl = 'https://kqieevynsnrjwtmbrjun.supabase.co';
+const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 
 const String supabasePublishableKey =
-    'sb_publishable_B6zwL2jDYT6dXM-Rhy2Dtg_fzZaovzD';
+    String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
 
 final supabase = Supabase.instance.client;
 
@@ -37,6 +38,15 @@ const Color muted = Color(0xFF667085);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Uri.tryParse(supabaseUrl)?.scheme != 'https' ||
+      !supabasePublishableKey.startsWith('sb_publishable_')) {
+    runApp(const MaterialApp(
+      home: Scaffold(
+        body: Center(child: Text('Missing AU GO configuration. Contact transport support.')),
+      ),
+    ));
+    return;
+  }
 
   await Firebase.initializeApp();
 
@@ -62,8 +72,6 @@ Future<void> main() async {
 
   FirebaseMessaging.onMessage.listen((message) {
     debugPrint('AU GO NOTIFICATION RECEIVED');
-    debugPrint('Title: ${message.notification?.title}');
-    debugPrint('Body: ${message.notification?.body}');
   });
 
   runApp(const BusMateApp());
@@ -804,7 +812,19 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
   static const double fallbackSpeedKmh = 20;
 
-  static const Duration maxGpsAge = Duration(seconds: 60);
+  String? activeTrip;
+  Timer? expiry;
+  int routeGeneration = 0;
+
+  void selectTrip(String? id) {
+    if (activeTrip == id) return;
+    activeTrip = id;
+    crossedStopIds.clear();
+    lastProcessedGpsAt = null;
+    lastUpdated = null;
+    hasCenteredMap = false;
+    clearBusLocation('Waiting for a GPS fix.');
+  }
 
   // ETA ROUTING
 
@@ -959,11 +979,12 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   // --------------------------------------------------
 
   Future<void> loadRoadRoute(LatLng currentBusPosition) async {
+    final generation = routeGeneration;
     final targetStop = nextUpcomingStop;
     final targetPosition = nextUpcomingStopPosition;
 
     if (targetStop == null) {
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       setState(() {
         roadDistanceKm = 0;
@@ -978,7 +999,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     final targetId = targetStop['id'].toString();
 
     if (targetPosition == null) {
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       setState(() {
         roadRouteError = 'Next stop coordinates are unavailable.';
@@ -1075,7 +1096,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         }
       }
 
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       if (nextUpcomingStop?['id'].toString() != targetId) return;
 
@@ -1086,7 +1107,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         routeLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       if (nextUpcomingStop?['id'].toString() == targetId) {
         setState(() {
@@ -1104,12 +1125,13 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   // --------------------------------------------------
 
   Future<void> loadFullRouteLine(LatLng currentBusPosition) async {
+    final generation = routeGeneration;
     final upcomingStops = trackingStops
         .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
         .toList();
 
     if (upcomingStops.isEmpty) {
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       setState(() {
         routeLinePoints = [];
@@ -1139,7 +1161,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       final position = stopPosition(stop);
 
       if (position == null) {
-        if (!mounted) return;
+        if (!mounted || generation != routeGeneration) return;
 
         setState(() {
           routeLinePoints = [];
@@ -1227,7 +1249,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         }
       }
 
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       final currentSignature = trackingStops
           .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
@@ -1241,7 +1263,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         routeLineError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != routeGeneration) return;
 
       final currentSignature = trackingStops
           .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
@@ -1266,6 +1288,12 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     if (!mounted) return;
 
     setState(() {
+      expiry?.cancel();
+      routeGeneration++;
+      lastRouteRequestAt = null;
+      lastFullRouteRequestAt = null;
+      roadRouteError = null;
+      routeLineError = null;
       busPosition = null;
       previousBusPosition = null;
       busSpeedKmh = null;
@@ -1351,52 +1379,39 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     requestInProgress = true;
 
     try {
-      final response = await supabase
-          .from('driver_live_locations')
-          .select(
-            'bus_id, latitude, longitude, speed, recorded_at, tracking_active',
-          )
-          .eq('bus_id', widget.busId)
-          .order('recorded_at', ascending: false)
-          .limit(1)
-          .maybeSingle();
-
+      const timeout = Duration(seconds: 8);
+      final trip = await supabase.from('trips').select('id')
+          .eq('bus_id', widget.busId).eq('status', 'active')
+          .maybeSingle().timeout(timeout);
       if (!mounted) return;
-
+      final id = trip?['id']?.toString();
+      selectTrip(id);
+      if (id == null || id.isEmpty) {
+        clearBusLocation('No active trip for Bus ${widget.busId}.');
+        return;
+      }
+      final response = await supabase.from('bus_locations')
+          .select('latitude, longitude, speed, recorded_at')
+          .eq('trip_id', id).order('recorded_at', ascending: false)
+          .limit(1).maybeSingle().timeout(timeout);
+      if (!mounted) return;
       if (response == null) {
-        clearBusLocation('No GPS location received for Bus ${widget.busId}.');
+        clearBusLocation('Trip started. Waiting for the first GPS update.');
         return;
       }
-
-      if (response['tracking_active'] != true) {
-        clearBusLocation('Bus ${widget.busId} is not currently tracking.');
+      final recordedAt = DateTime.tryParse(response['recorded_at'].toString());
+      final ttl = remainingLifetime(recordedAt, DateTime.now().toUtc(), lastProcessedGpsAt);
+      if (recordedAt == null || ttl == null) {
+        clearBusLocation('Waiting for fresh GPS.');
         return;
       }
-
-      final timestamp = response['recorded_at']?.toString();
-
-      final recordedAt = timestamp == null
-          ? null
-          : DateTime.tryParse(timestamp);
-
-      if (recordedAt == null) {
-        clearBusLocation('Bus GPS timestamp is unavailable.');
-        return;
-      }
-
-      final gpsAge = DateTime.now().toUtc().difference(recordedAt.toUtc());
-
-      if (gpsAge > maxGpsAge || gpsAge < const Duration(seconds: -30)) {
-        clearBusLocation('Bus location is outdated. Waiting for fresh GPS.');
-        return;
-      }
-
       final latitude = toDouble(response['latitude']);
       final longitude = toDouble(response['longitude']);
       final speedMps = toDouble(response['speed']);
 
       if (latitude == null ||
           longitude == null ||
+          !latitude.isFinite || !longitude.isFinite ||
           latitude < -90 ||
           latitude > 90 ||
           longitude < -180 ||
@@ -1407,6 +1422,8 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       final newPosition = LatLng(latitude, longitude);
 
+      expiry?.cancel();
+      expiry = Timer(ttl, () => clearBusLocation('Waiting for fresh GPS.'));
       updateStopProgress(newPosition, recordedAt);
 
       if (!mounted) return;
@@ -1429,7 +1446,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       unawaited(loadFullRouteLine(newPosition));
     } catch (e) {
       if (!mounted) return;
-      clearBusLocation('Unable to get bus location: $e');
+      clearBusLocation('Location unavailable. Retrying automatically.');
     } finally {
       requestInProgress = false;
     }
@@ -1725,6 +1742,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
   @override
   void dispose() {
+    expiry?.cancel();
     refreshTimer?.cancel();
     super.dispose();
   }

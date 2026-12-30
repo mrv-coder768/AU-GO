@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'trip_gate.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -13,9 +15,9 @@ import 'package:http/http.dart' as http;
 // SUPABASE
 // --------------------------------------------------
 
-const String supabaseUrl = 'https://kqieevynsnrjwtmbrjun.supabase.co';
+const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 
-const String supabaseKey = 'sb_publishable_B6zwL2jDYT6dXM-Rhy2Dtg_fzZaovzD';
+const String supabaseKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
 
 final supabase = Supabase.instance.client;
 
@@ -45,19 +47,6 @@ bool isValidGpsReading(double latitude, double longitude, double accuracy) {
       accuracy <= 100;
 }
 
-bool isTrackingClosed(DateTime istTime) {
-  return istTime.hour >= 10;
-}
-
-DateTime indiaNow() {
-  return DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-}
-
-bool beforeTrackingTime() {
-  final now = indiaNow();
-  return now.hour < 6 || (now.hour == 6 && now.minute < 30);
-}
-
 // --------------------------------------------------
 // BACKGROUND SERVICE CALLBACK
 // --------------------------------------------------
@@ -80,7 +69,9 @@ class BusMateTaskHandler extends TaskHandler {
   String? driverId;
   String? busId;
   String? routeId;
-  String? tripId;
+  final gate = TripGate();
+  Timer? reconnect;
+  int attempts = 0;
 
   bool configured = false;
   bool uploading = false;
@@ -93,29 +84,35 @@ class BusMateTaskHandler extends TaskHandler {
       notificationText: 'Waiting for location updates...',
     );
 
+    FlutterForegroundTask.sendDataToMain({'type': 'ready'});
+    listenForGps();
+  }
+
+  void listenForGps() {
+    if (stopping) return;
     try {
       locationSubscription = fl.FlLocation.getLocationStream().listen(
         (location) {
+          attempts = 0;
           unawaited(handleLocation(location));
         },
-        onError: (error) {
-          FlutterForegroundTask.sendDataToMain({
-            'type': 'error',
-            'message': error.toString(),
-          });
-
-          FlutterForegroundTask.updateService(
-            notificationTitle: 'AU GO GPS error',
-            notificationText: error.toString(),
-          );
-        },
+        onError: (Object _) => retryStream(),
+        onDone: retryStream,
+        cancelOnError: true,
       );
-    } catch (e) {
-      FlutterForegroundTask.sendDataToMain({
-        'type': 'error',
-        'message': e.toString(),
-      });
+    } catch (_) {
+      retryStream();
     }
+  }
+
+  void retryStream() {
+    if (stopping || reconnect?.isActive == true) return;
+    FlutterForegroundTask.sendDataToMain({
+      'type': 'error',
+      'message': 'GPS disconnected. Retrying automatically.',
+    });
+    reconnect = Timer(Duration(seconds: 1 << attempts), listenForGps);
+    if (attempts < 5) attempts++;
   }
 
   // RECEIVE DATA FROM MAIN APP
@@ -127,6 +124,7 @@ class BusMateTaskHandler extends TaskHandler {
     final message = Map<String, dynamic>.from(data);
 
     if (message['type'] == 'configure') {
+      gate.setTrip(message['tripId']?.toString());
       accessToken = message['accessToken']?.toString();
       refreshToken = message['refreshToken']?.toString();
 
@@ -150,17 +148,17 @@ class BusMateTaskHandler extends TaskHandler {
     }
 
     if (message['type'] == 'trip') {
-      tripId = message['tripId']?.toString();
-
+      gate.setTrip(message['tripId']?.toString());
       FlutterForegroundTask.updateService(
-        notificationTitle: 'AU GO trip tracking',
-        notificationText: 'Trip confirmed. GPS is running.',
+        notificationTitle: 'AU GO GPS',
+        notificationText: gate.id == null ? 'Location sharing paused.' : 'Checking active trip...',
       );
     }
 
     if (message['type'] == 'stop') {
       stopping = true;
-      tripId = null;
+      gate.setTrip(null);
+      reconnect?.cancel();
 
       unawaited(locationSubscription?.cancel());
       locationSubscription = null;
@@ -194,44 +192,53 @@ class BusMateTaskHandler extends TaskHandler {
 
     if (!configured || uploading) return;
 
-    if (isTrackingClosed(indiaNow())) {
-      return;
-    }
-
-    if (beforeTrackingTime() && (tripId == null || tripId!.isEmpty)) {
-      FlutterForegroundTask.updateService(
-        notificationTitle: 'AU GO GPS ready',
-        notificationText: 'Automatic live tracking starts at 6:30 AM.',
-      );
-      return;
-    }
-
+    final id = gate.id;
+    if (id == null) return;
+    final revision = gate.revision;
+    final received = DateTime.now().toUtc();
     uploading = true;
-
     try {
-      if (tripId != null && tripId!.isNotEmpty) {
-        await uploadTripLocation(location);
-      } else {
-        await uploadLiveLocation(location);
+      final response = await restRequest(
+        method: 'GET',
+        uri: Uri.parse('$supabaseUrl/rest/v1/trips').replace(queryParameters: {
+          'id': 'eq.$id',
+          'driver_id': 'eq.$driverId',
+          'route_id': 'eq.$routeId',
+          'bus_id': 'eq.$busId',
+          'status': 'eq.active',
+          'select': 'id',
+        }),
+      );
+      final rows = jsonDecode(response.body) as List;
+      if (!gate.matches(revision) || stopping) return;
+      if (rows.length != 1 || rows.first['id'] != id) {
+        gate.setTrip(null);
+        FlutterForegroundTask.updateService(
+          notificationTitle: 'AU GO GPS',
+          notificationText: 'No matching active trip. Sharing paused.',
+        );
+        FlutterForegroundTask.sendDataToMain({'type': 'inactive'});
+        return;
       }
-
+      bool allowed() => !stopping && gate.matches(revision) &&
+          DateTime.now().toUtc().difference(received) < const Duration(seconds: 30);
+      if (!allowed()) return;
+      await uploadTripLocation(location, id, received, allowed);
+      if (!allowed()) return;
       FlutterForegroundTask.sendDataToMain({'type': 'uploaded'});
-
       FlutterForegroundTask.updateService(
         notificationTitle: 'AU GO GPS is running',
-        notificationText: tripId == null || tripId!.isEmpty
-            ? 'Live bus location uploaded.'
-            : 'Trip and live bus location uploaded.',
+        notificationText: 'Sharing location for the active trip.',
       );
-    } catch (e) {
+    } catch (_) {
+      if (stopping || !gate.matches(revision)) return;
       FlutterForegroundTask.sendDataToMain({
         'type': 'upload_error',
-        'message': e.toString(),
+        'message': 'GPS sync failed. Check network and trip access.',
       });
-
       FlutterForegroundTask.updateService(
-        notificationTitle: 'AU GO upload error',
-        notificationText: 'Check internet connection.',
+        notificationTitle: 'AU GO sync interrupted',
+        notificationText: 'Waiting for another GPS update.',
       );
     } finally {
       uploading = false;
@@ -250,7 +257,7 @@ class BusMateTaskHandler extends TaskHandler {
         Uri.parse('$supabaseUrl/auth/v1/token?grant_type=refresh_token'),
         headers: {'apikey': supabaseKey, 'Content-Type': 'application/json'},
         body: jsonEncode({'refresh_token': refreshToken}),
-      );
+      ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode != 200) {
         return false;
@@ -273,6 +280,7 @@ class BusMateTaskHandler extends TaskHandler {
     required String method,
     required Uri uri,
     Map<String, dynamic>? body,
+    bool Function()? allowed,
   }) async {
     Future<http.Response> send() async {
       final headers = {
@@ -282,10 +290,8 @@ class BusMateTaskHandler extends TaskHandler {
         'Prefer': 'resolution=merge-duplicates,return=minimal',
       };
 
-      if (method == 'PATCH') {
-        return http.patch(uri, headers: headers, body: jsonEncode(body));
-      }
-
+      if (method == 'GET') return http.get(uri, headers: headers);
+      if (allowed?.call() != true) throw StateError('Trip upload cancelled');
       return http.post(uri, headers: headers, body: jsonEncode(body));
     }
 
@@ -310,39 +316,19 @@ class BusMateTaskHandler extends TaskHandler {
     return response;
   }
 
-  // UPLOAD LIVE LOCATION
-
-  Future<void> uploadLiveLocation(fl.Location location) async {
-    final uri = Uri.parse(
-      '$supabaseUrl/rest/v1/driver_live_locations',
-    ).replace(queryParameters: {'on_conflict': 'bus_id'});
-
-    await restRequest(
-      method: 'POST',
-      uri: uri,
-      body: {
-        'bus_id': busId,
-        'driver_id': driverId,
-        'route_id': routeId,
-        'latitude': location.latitude,
-        'longitude': location.longitude,
-        'speed': location.speed,
-        'accuracy': location.accuracy,
-        'recorded_at': DateTime.now().toUtc().toIso8601String(),
-        'tracking_active': true,
-      },
-    );
-  }
-
-  // UPLOAD LOCATION AFTER START TRIP
-
-  Future<void> uploadTripLocation(fl.Location location) async {
+  Future<void> uploadTripLocation(
+    fl.Location location,
+    String tripId,
+    DateTime received,
+    bool Function() allowed,
+  ) async {
     final liveUri = Uri.parse(
       '$supabaseUrl/rest/v1/driver_live_locations',
     ).replace(queryParameters: {'on_conflict': 'bus_id'});
 
     await restRequest(
       method: 'POST',
+      allowed: allowed,
       uri: liveUri,
       body: {
         'bus_id': busId,
@@ -352,7 +338,7 @@ class BusMateTaskHandler extends TaskHandler {
         'longitude': location.longitude,
         'speed': location.speed,
         'accuracy': location.accuracy,
-        'recorded_at': DateTime.now().toUtc().toIso8601String(),
+        'recorded_at': received.toIso8601String(),
         'tracking_active': true,
       },
     );
@@ -363,6 +349,7 @@ class BusMateTaskHandler extends TaskHandler {
 
     await restRequest(
       method: 'POST',
+      allowed: allowed,
       uri: tripUri,
       body: {
         'trip_id': tripId,
@@ -370,7 +357,7 @@ class BusMateTaskHandler extends TaskHandler {
         'longitude': location.longitude,
         'speed': location.speed,
         'accuracy': location.accuracy,
-        'recorded_at': DateTime.now().toUtc().toIso8601String(),
+        'recorded_at': received.toIso8601String(),
       },
     );
   }
@@ -383,6 +370,7 @@ class BusMateTaskHandler extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     stopping = true;
+    reconnect?.cancel();
     await locationSubscription?.cancel();
     locationSubscription = null;
   }
@@ -394,6 +382,15 @@ class BusMateTaskHandler extends TaskHandler {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Uri.tryParse(supabaseUrl)?.scheme != 'https' ||
+      !supabaseKey.startsWith('sb_publishable_')) {
+    runApp(const MaterialApp(
+      home: Scaffold(
+        body: Center(child: Text('Missing AU GO configuration. Contact transport support.')),
+      ),
+    ));
+    return;
+  }
 
   FlutterForegroundTask.initCommunicationPort();
 
@@ -757,6 +754,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
   String issue = 'No issues reported';
 
   String? currentTripId;
+  bool endPending = false;
+  int changes = 0;
 
   LatLng? currentLatLng;
   double currentSpeed = 0;
@@ -864,9 +863,9 @@ class _DriverDashboardState extends State<DriverDashboard> {
     if (mounted) {
       setState(() {
         serviceReady = true;
-        gpsStatus = beforeTrackingTime()
-            ? 'GPS ready - automatic tracking at 6:30 AM'
-            : 'Background GPS running';
+        gpsStatus = currentTripId == null
+            ? 'GPS ready - sharing off'
+            : 'GPS connected - waiting for upload';
       });
     }
   }
@@ -883,6 +882,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
     FlutterForegroundTask.sendDataToTask({
       'type': 'configure',
+      'tripId': finishing || endPending ? null : currentTripId,
       'accessToken': session.accessToken,
       'refreshToken': session.refreshToken,
       'driverId': widget.driverId,
@@ -897,6 +897,12 @@ class _DriverDashboardState extends State<DriverDashboard> {
     if (!mounted || data is! Map) return;
 
     final message = Map<String, dynamic>.from(data);
+
+    if (message['type'] == 'ready') sendConfiguration();
+    if (message['type'] == 'inactive') {
+      setState(() => gpsStatus = 'Sharing paused - checking trip');
+      unawaited(checkExistingTrip());
+    }
 
     if (message['type'] == 'configured') {
       setState(() {
@@ -918,9 +924,9 @@ class _DriverDashboardState extends State<DriverDashboard> {
         currentSpeed = speed;
         currentAccuracy = accuracy;
         gpsReady = true;
-        gpsStatus = beforeTrackingTime()
-            ? 'GPS connected - waiting for 6:30 AM'
-            : 'Live GPS connected';
+        gpsStatus = currentTripId == null
+            ? 'GPS ready - sharing off'
+            : 'GPS connected - waiting for upload';
       });
 
       if (mapReady) {
@@ -951,7 +957,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
   // FIND EXISTING ACTIVE TRIP
 
   Future<void> checkExistingTrip() async {
-    if (checking) return;
+    if (checking || starting || finishing || endPending) return;
+    final snapshot = changes;
 
     checking = true;
 
@@ -964,25 +971,25 @@ class _DriverDashboardState extends State<DriverDashboard> {
           .eq('status', 'active')
           .order('started_at', ascending: false)
           .limit(1)
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(const Duration(seconds: 12));
 
-      if (!mounted) return;
+      if (!mounted || snapshot != changes) return;
 
       if (trip != null) {
         final id = trip['id'].toString();
 
-        if (currentTripId != id) {
-          currentTripId = id;
-
-          FlutterForegroundTask.sendDataToTask({'type': 'trip', 'tripId': id});
-        }
+        currentTripId = id;
+        FlutterForegroundTask.sendDataToTask({'type': 'trip', 'tripId': id});
 
         setState(() {
           tripStatus = 'Trip started';
           tripStarted = true;
         });
       } else {
+        FlutterForegroundTask.sendDataToTask({'type': 'trip', 'tripId': null});
         setState(() {
+          gpsStatus = 'Sharing off';
           tripStarted = false;
           currentTripId = null;
           tripStatus = 'Waiting for driver';
@@ -1004,6 +1011,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
   Future<void> startTrip() async {
     if (starting || tripStarted || finishing) return;
 
+    changes++;
     setState(() => starting = true);
 
     try {
@@ -1121,20 +1129,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
   // STOP GPS
 
   Future<void> stopGpsTracking() async {
-    try {
-      await supabase
-          .from('driver_live_locations')
-          .update({
-            'tracking_active': false,
-            'recorded_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('bus_id', widget.busId);
-    } catch (e) {
-      showMessage('Warning: Could not update GPS status in database.');
-    }
-
     FlutterForegroundTask.sendDataToTask({'type': 'stop'});
-
     if (await FlutterForegroundTask.isRunningService) {
       await FlutterForegroundTask.stopService();
     }
@@ -1160,9 +1155,15 @@ class _DriverDashboardState extends State<DriverDashboard> {
       return;
     }
 
-    setState(() => finishing = true);
+    changes++;
+    setState(() {
+      finishing = true;
+      endPending = true;
+      gpsStatus = 'Stopping GPS';
+    });
 
     try {
+      await stopGpsTracking();
       final result = await supabase
           .from('trips')
           .update({
@@ -1173,13 +1174,27 @@ class _DriverDashboardState extends State<DriverDashboard> {
           .eq('driver_id', widget.driverId)
           .eq('status', 'active')
           .select('id')
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(const Duration(seconds: 12));
 
       if (result == null) {
-        throw Exception('Trip was not active or could not be updated.');
+        final prior = await supabase.from('trips').select('status')
+            .eq('id', id).eq('driver_id', widget.driverId)
+            .maybeSingle().timeout(const Duration(seconds: 10));
+        if (prior?['status'] != 'completed') {
+          throw StateError('Completion unconfirmed');
+        }
       }
-
-      await stopGpsTracking();
+      try {
+        await supabase.from('driver_live_locations')
+            .update({'tracking_active': false})
+            .eq('bus_id', widget.busId)
+            .eq('driver_id', widget.driverId)
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        showMessage('Trip ended. Live status cleanup needs verification.');
+      }
+      endPending = false;
 
       if (!mounted) return;
 
@@ -1192,7 +1207,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
       showMessage('Trip completed successfully.');
     } catch (e) {
-      showMessage('Could not complete trip: $e');
+      if (mounted) setState(() => tripStatus = 'End unconfirmed - retry Finish Trip');
+      showMessage('Check connectivity and retry Finish Trip.');
     } finally {
       if (mounted) {
         setState(() => finishing = false);
@@ -1213,11 +1229,12 @@ class _DriverDashboardState extends State<DriverDashboard> {
   // LOGOUT
 
   Future<void> logout() async {
-    if (tripStarted) {
+    if (tripStarted || starting || finishing) {
       showMessage('Please finish your trip before logging out.');
       return;
     }
 
+    changes++;
     checkTimer?.cancel();
 
     await stopGpsTracking();
