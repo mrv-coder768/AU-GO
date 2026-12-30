@@ -31,7 +31,7 @@ android {
             storeFile = file(signingFile)
             keyAlias = System.getenv("AUGO_ALIAS")
             storePassword = System.getenv("AUGO_PASSWORD")
-            keyPassword = System.getenv("AUGO_PASSWORD")
+            keyPassword = System.getenv("AUGO_KEY_PASSWORD") ?: System.getenv("AUGO_PASSWORD")
         }
     }
     buildTypes {

@@ -1,0 +1,44 @@
+name: Pilot safety checks
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: augo_ci
+          POSTGRES_PASSWORD: disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d augo_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './Build-Campus.ps1').Path, [ref]$null, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Test row visibility and scheduled cleanup with a fixed clock
+        env:
+          PGHOST: 127.0.0.1
+          PGDATABASE: augo_ci
+          PGUSER: postgres
+          PGPASSWORD: disposable
+        run: |
+          set -eu
+          psql -X -v ON_ERROR_STOP=1 -f test-db/schema.sql
+          sed "s/now()/timestamptz '2026-12-30 10:02+05:30'/g" supabase/pilot/manual_trips.sql > "$RUNNER_TEMP/manual.sql"
+          psql -X -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/manual.sql"
+          psql -X -v ON_ERROR_STOP=1 -f supabase/pilot/fresh_reads.sql
+          psql -X -v ON_ERROR_STOP=1 -f test-db/assertions.sql
