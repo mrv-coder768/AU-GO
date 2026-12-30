@@ -5,7 +5,7 @@ class TrackingLabels {
   final bool demo;
 
   String get subtitle =>
-      demo ? 'AU GO - SIMULATION' : 'AU GO - LIVE TRACKING';
+      demo ? 'AU Go - SIMULATION' : 'AU Go - LIVE TRACKING';
 
   String gpsBadge(bool active) {
     if (demo) return 'SIMULATED GPS';

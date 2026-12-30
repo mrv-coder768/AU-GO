@@ -44,7 +44,7 @@ jobs:
         run: |
           keytool -genkeypair -alias test -keystore "$RUNNER_TEMP/test.p12" -storepass temporary -keypass temporary -dname "CN=AU GO Pilot Test" -keyalg RSA -keysize 2048 -validity 365
           export AUGO_STORE="$RUNNER_TEMP/test.p12" AUGO_ALIAS=test AUGO_PASSWORD=temporary
-          flutter build apk --release --build-name=1.1.1-pilot18 --build-number=19 --dart-define=SUPABASE_URL=https://kqieevynsnrjwtmbrjun.supabase.co --dart-define=AU_GO_MANUAL_TRIPS=true
+          flutter build apk --release --build-name=1.1.2-pilot18 --build-number=20 --dart-define=SUPABASE_URL=https://kqieevynsnrjwtmbrjun.supabase.co --dart-define=AU_GO_MANUAL_TRIPS=true
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           apk=build/app/outputs/flutter-apk/app-release.apk
           "$signer" verify --verbose "$apk"

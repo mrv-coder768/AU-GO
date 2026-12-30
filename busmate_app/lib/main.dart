@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tracking/geometry.dart';
 import 'tracking/live_fix.dart';
+import 'tracking/live_speed.dart';
 import 'tracking/campus_path.dart';
 import 'tracking/trip_snapshot.dart';
 import 'tracking/tracking_labels.dart';
@@ -136,7 +137,7 @@ class BusMateApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'AU GO',
+      title: 'AU Go',
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF6F7F9),
@@ -206,7 +207,7 @@ class _AUSplashScreenState extends State<AUSplashScreen> {
             ),
             const SizedBox(height: 20),
             const Text(
-              'AU GO',
+              'AU Go',
               style: TextStyle(
                 fontSize: 27,
                 fontWeight: FontWeight.bold,
@@ -529,7 +530,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'AU GO',
+                              'AU Go',
                               style: TextStyle(
                                 color: navy,
                                 fontSize: 21,
@@ -746,7 +747,27 @@ class BusTrackingPage extends StatefulWidget {
   State<BusTrackingPage> createState() => _BusTrackingPageState();
 }
 
-class _BusTrackingPageState extends State<BusTrackingPage> {
+class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingObserver {
+  final motion = LiveSpeed();
+  Timer? speedExpiry;
+  int screenGeneration = 0;
+
+  void resetMotion() {
+    speedExpiry?.cancel();
+    motion.reset();
+    busSpeedKmh = 0;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted || widget.demoMode) return;
+    if (state == AppLifecycleState.resumed || state == AppLifecycleState.paused) {
+      screenGeneration++;
+      setState(resetMotion);
+      if (state == AppLifecycleState.resumed) unawaited(loadBusLocation());
+    }
+  }
+
   final MapController mapController = MapController();
   TrackingLabels get labels => TrackingLabels(demo: widget.demoMode);
 
@@ -757,7 +778,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   String? lastUpdated;
   String? locationError;
 
-  double? busSpeedKmh;
+  double? busSpeedKmh = 0;
 
   bool trackingActive = false;
   bool loadingLocation = true;
@@ -815,6 +836,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   void initState() {
     super.initState();
 
+    WidgetsBinding.instance.addObserver(this);
     if (!widget.demoMode) {
       routeLinePoints = orderedPositions;
       routeLineError = 'Pickup order shown while the road route loads.';
@@ -1095,7 +1117,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     }
     final now = DateTime.now();
     if (lastFullRouteRequestAt != null &&
-        now.difference(lastFullRouteRequestAt!) < const Duration(seconds: 45)) return;
+        now.difference(lastFullRouteRequestAt!) < const Duration(seconds: 45)) {
+      return;
+    }
     fullRouteRequestInProgress = true;
     lastFullRouteRequestAt = now;
 
@@ -1188,6 +1212,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       roadRouteError = null;
       busPosition = null;
 
+      resetMotion();
       busSpeedKmh = null;
       trackingActive = false;
       loadingLocation = false;
@@ -1270,13 +1295,14 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     if (requestInProgress) return;
 
     requestInProgress = true;
+    final generation = screenGeneration;
 
     try {
       const timeout = Duration(seconds: 8);
-      final trip = await supabase.from('trips').select('id, bus_locations(latitude, longitude, speed, recorded_at)')
+      final trip = await supabase.from('trips').select('id, bus_locations(latitude, longitude, speed, accuracy, recorded_at)')
           .eq('bus_id', widget.busId).eq('status', 'active')
           .maybeSingle().timeout(timeout);
-      if (!mounted) return;
+      if (!mounted || generation != screenGeneration) return;
       final id = trip?['id']?.toString();
       selectTrip(id);
       if (id == null || id.isEmpty) {
@@ -1311,6 +1337,15 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       final newPosition = LatLng(latitude, longitude);
 
+      final now = DateTime.now().toUtc();
+      final speed = motion.update(newPosition, recordedAt, now, speedMps,
+          accuracy: toDouble(response['accuracy']));
+      speedExpiry?.cancel();
+      if (speed > 0) {
+        speedExpiry = Timer(motion.remaining(now), () {
+          if (mounted) setState(resetMotion);
+        });
+      }
       expiry?.cancel();
       expiry = Timer(ttl, () => clearBusLocation('Waiting for fresh GPS.'));
       updateStopProgress(newPosition, recordedAt);
@@ -1319,7 +1354,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       setState(() {
         busPosition = newPosition;
-        busSpeedKmh = speedMps == null || !speedMps.isFinite || speedMps < 0 ? null : speedMps * 3.6;
+        busSpeedKmh = speed;
         lastUpdated = recordedAt.toIso8601String();
         trackingActive = true;
         loadingLocation = false;
@@ -1481,6 +1516,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     } else if (nextUpcomingStopPosition == null) {
       headline = 'Coordinates unavailable';
       supporting = 'GPS coordinates are missing for $nextName.';
+    } else if (!widget.demoMode && !motion.confirmed) {
+      headline = 'Checking movement';
+      supporting = 'Waiting for a second fresh GPS position.';
     } else if (isBusStopped) {
       headline = 'Bus is currently stopped';
       supporting = 'Next stop: $nextName. ETA will update when the bus moves.';
@@ -1592,7 +1630,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
               Text(
                 busSpeedKmh == null
                     ? 'Unavailable'
-                    : '${busSpeedKmh!.toStringAsFixed(1)} km/h',
+                    : busSpeedKmh == 0 ? '0 km/h' : '${busSpeedKmh!.toStringAsFixed(1)} km/h',
                 style: const TextStyle(
                   color: navy,
                   fontWeight: FontWeight.w800,
@@ -1664,6 +1702,8 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    speedExpiry?.cancel();
     expiry?.cancel();
     refreshTimer?.cancel();
     super.dispose();
@@ -1970,7 +2010,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
                   const Center(
                     child: Text(
-                      'AU GO \u2022 Anurag University Transport',
+                      'AU Go \u2022 Anurag University Transport',
                       style: TextStyle(color: Color(0xFF98A2B3), fontSize: 10),
                     ),
                   ),
