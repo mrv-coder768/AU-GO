@@ -7,6 +7,8 @@ GitHub Actions run [52707260793](https://github.com/mrv-coder768/AU-GO/actions/r
 
 ## APK signatures
 
+[APK verification run 52714652221](https://github.com/mrv-coder768/AU-GO/actions/runs/52714652221) downloaded both exact v1.0.0 assets, checked their SHA-256 hashes and verified their Android v2 signatures with `apksigner`. Both use Android Debug certificates; v1/JAR signatures are absent. This confirms the packages are signed, not production-signed.
+
 Download the exact two APKs from [v1.0.0](https://github.com/mrv-coder768/AU-GO/releases/tag/v1.0.0). Verify with the Android SDK Build Tools (not JAR-only signature verification):
 
 ```sh
