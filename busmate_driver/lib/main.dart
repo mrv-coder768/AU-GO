@@ -755,6 +755,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
   String? currentTripId;
   bool endPending = false;
+  bool needsResume = false;
   int changes = 0;
 
   LatLng? currentLatLng;
@@ -882,7 +883,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
     FlutterForegroundTask.sendDataToTask({
       'type': 'configure',
-      'tripId': finishing || endPending ? null : currentTripId,
+      'tripId': finishing || endPending || needsResume ? null : currentTripId,
       'accessToken': session.accessToken,
       'refreshToken': session.refreshToken,
       'driverId': widget.driverId,
@@ -979,16 +980,21 @@ class _DriverDashboardState extends State<DriverDashboard> {
       if (trip != null) {
         final id = trip['id'].toString();
 
+        if (currentTripId != id) needsResume = true;
         currentTripId = id;
-        FlutterForegroundTask.sendDataToTask({'type': 'trip', 'tripId': id});
+        FlutterForegroundTask.sendDataToTask({
+          'type': 'trip',
+          'tripId': needsResume ? null : id,
+        });
 
         setState(() {
-          tripStatus = 'Trip started';
+          tripStatus = needsResume ? 'Previous trip found - resume or finish' : 'Trip started';
           tripStarted = true;
         });
       } else {
         FlutterForegroundTask.sendDataToTask({'type': 'trip', 'tripId': null});
         setState(() {
+          needsResume = false;
           gpsStatus = 'Sharing off';
           tripStarted = false;
           currentTripId = null;
@@ -1009,7 +1015,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
   // START TRIP - DUPLICATE PROTECTION
 
   Future<void> startTrip() async {
-    if (starting || tripStarted || finishing) return;
+    if (starting || (tripStarted && !needsResume) || finishing || endPending) return;
 
     changes++;
     setState(() => starting = true);
@@ -1035,6 +1041,10 @@ class _DriverDashboardState extends State<DriverDashboard> {
           );
         }
 
+        if (needsResume && currentTripId != existingTrip['id'].toString()) {
+          throw StateError('Trip changed. Check again.');
+        }
+        needsResume = false;
         currentTripId = existingTrip['id'].toString();
 
         FlutterForegroundTask.sendDataToTask({
@@ -1052,6 +1062,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
         return;
       }
 
+      if (needsResume) throw StateError('Previous trip already ended.');
       try {
         final trip = await supabase
             .from('trips')
@@ -1094,6 +1105,10 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
       showMessage('Bus ${widget.busId} trip started!');
     } catch (e) {
+      if (needsResume) {
+        showMessage('Could not resume. Verify the trip and try again.');
+        return;
+      }
       showMessage('Could not start trip: $e');
 
       if (mounted) {
@@ -1159,6 +1174,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
     setState(() {
       finishing = true;
       endPending = true;
+      needsResume = false;
       gpsStatus = 'Stopping GPS';
     });
 
@@ -1360,7 +1376,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
               width: double.infinity,
               height: 58,
               child: ElevatedButton.icon(
-                onPressed: tripStarted || starting || finishing
+                onPressed: (tripStarted && !needsResume) || starting || finishing || endPending
                     ? null
                     : startTrip,
                 icon: starting
@@ -1371,7 +1387,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
                       )
                     : const Icon(Icons.play_arrow),
                 label: Text(
-                  starting ? 'STARTING...' : 'START TRIP',
+                  starting ? 'STARTING...' : (needsResume ? 'RESUME TRIP' : 'START TRIP'),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -1391,7 +1407,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
                 width: double.infinity,
                 height: 55,
                 child: ElevatedButton.icon(
-                  onPressed: finishing ? null : finishTrip,
+                  onPressed: finishing || starting ? null : finishTrip,
                   icon: finishing
                       ? const SizedBox(
                           width: 20,

@@ -46,4 +46,4 @@ Record build SHA, time in IST, result and redacted observations. No GPS traces, 
 | Start second trip | No previous stop ticks, marker or ETA | Pending |
 | Cross 10 AM IST | Only intended scheduled trips close | Pending |
 
-Check process death during offline finish separately. Pending end state is in memory. A still-active server trip can be restored after a restart. Keep rollout blocked until reconciled. GPS timestamps currently reflect receipt by the driver task, not hardware fix time.
+After an offline finish, force-close and reopen the dashboard. A remaining server trip must offer Resume or Finish with sharing paused. Choose Finish to reconcile it. GPS timestamps currently reflect receipt by the driver task, not hardware fix time.
