@@ -55,3 +55,7 @@ After an offline finish, force-close and reopen the dashboard. A remaining serve
 3. For the driver only, add `--dart-define=AU_GO_MANUAL_TRIPS=true` to the run or build command after the database change. Without the flag clients use the existing schema and morning cutoff. Existing trips keep their original behavior. Start a new trip to test the flag.
 4. Test both versions of the student app with active, finished and stale trips. The new student client needs the trip-specific write, even when the legacy live write succeeds. Check both tables. The current access model still permits anonymous reads. Restrict access to authorized riders before broad deployment.
 5. Manual trips require explicit Finish. Establish a transport staff procedure for abandoned trips and test it before enabling this flag. Disabling the flag affects new trips only. Reconcile existing manual trips before reverting database changes.
+
+## Stale GPS privacy check
+
+Review the independent [anonymous read restrictions](../supabase/pilot/fresh_reads.sql) in staging. These hide stale positions from the API even when the original tracking flag is still true. They also hide pre-trip legacy positions. Test the anonymous role with a new fix, a 60-second-old fix, a future timestamp beyond five seconds and a mismatched trip. Only the new matching fix should appear. An authenticated rider access model is still required for private campus use.
