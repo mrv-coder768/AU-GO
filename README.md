@@ -71,6 +71,13 @@ estimated arrival times.
 
 Real-world GPS tracking and notification delivery require
 further end-to-end validation.
+### Hybrid Testing Scope
+
+- Pilot testing is limited to Bus No. 18.
+- 44 automated tests passed across both applications.
+- Buses 11, 44, 56 and 63 have not been individually validated.
+- Real-world GPS tracking and notification validation for Bus 18 are pending.
+- Wider deployment will proceed after successful pilot testing.
 
 ## Getting Started
 
