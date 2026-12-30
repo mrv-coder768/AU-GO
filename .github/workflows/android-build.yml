@@ -1,0 +1,44 @@
+name: Android build check
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'busmate_app/**'
+      - 'busmate_driver/**'
+      - '.github/workflows/android-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: campus-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [busmate_app, busmate_driver]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: flutter pub get
+      - name: Compile release with disposable test signing
+        run: |
+          keytool -genkeypair -alias ci -keystore "$RUNNER_TEMP/test.jks" -storepass temporary -keypass temporary -dname "CN=CI test" -keyalg RSA -keysize 2048 -validity 2
+          export AUGO_STORE="$RUNNER_TEMP/test.jks" AUGO_ALIAS=ci AUGO_PASSWORD=temporary AUGO_KEY_PASSWORD=temporary
+          flutter build apk --release --dart-define=SUPABASE_URL=https://example.invalid --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_build_test
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose build/app/outputs/flutter-apk/app-release.apk

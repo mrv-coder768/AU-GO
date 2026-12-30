@@ -1,22 +1,37 @@
+import 'package:busmate_driver/trip_gate.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:busmate_driver/main.dart';
 
 void main() {
-  group('Morning GPS cutoff', () {
-    test('Allows tracking before 10 AM', () {
-      expect(isTrackingClosed(DateTime(2026, 12, 30, 9, 59, 59)), isFalse);
-    });
+  test('No sharing before a trip or with a blank ID', () {
+    final gate = TripGate()..setTrip(' ');
+    expect(gate.matches(gate.revision), isFalse);
+  });
 
-    test('Blocks tracking exactly at 10 AM', () {
-      expect(isTrackingClosed(DateTime(2026, 12, 30, 10, 0)), isTrue);
-    });
+  test('Trip eligibility has no device clock cutoff', () {
+    final gate = TripGate()..setTrip('18');
+    expect(gate.matches(gate.revision), isTrue);
+  });
 
-    test('Blocks afternoon tracking', () {
-      expect(isTrackingClosed(DateTime(2026, 12, 30, 14, 0)), isTrue);
-    });
+  test('Repeated confirmations keep the current upload valid', () {
+    final gate = TripGate()..setTrip('a');
+    final pending = gate.revision;
+    gate.setTrip('a');
+    expect(gate.matches(pending), isTrue);
+  });
 
-    test('Blocks evening tracking', () {
-      expect(isTrackingClosed(DateTime(2026, 12, 30, 23, 59)), isTrue);
-    });
+  test('Finish and restart invalidate in-flight work', () {
+    final gate = TripGate()..setTrip('a');
+    final pending = gate.revision;
+    gate.setTrip(null);
+    expect(gate.matches(pending), isFalse);
+    gate.setTrip('a');
+    expect(gate.matches(pending), isFalse);
+  });
+
+  test('Switching trips invalidates the previous upload', () {
+    final gate = TripGate()..setTrip('a');
+    final pending = gate.revision;
+    gate.setTrip('b');
+    expect(gate.matches(pending), isFalse);
   });
 }

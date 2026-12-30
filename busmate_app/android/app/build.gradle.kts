@@ -25,10 +25,25 @@ android {
         versionName = flutter.versionName
     }
 
+    val signingFile = System.getenv("AUGO_STORE")
+    if (signingFile != null) {
+        signingConfigs.create("campus") {
+            storeFile = file(signingFile)
+            keyAlias = System.getenv("AUGO_ALIAS")
+            storePassword = System.getenv("AUGO_PASSWORD")
+            keyPassword = System.getenv("AUGO_KEY_PASSWORD") ?: System.getenv("AUGO_PASSWORD")
+        }
+    }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("campus")
         }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.project == project && it.name in listOf("assembleRelease", "bundleRelease") }) {
+        check(!System.getenv("AUGO_STORE").isNullOrBlank()) { "Use the AU GO signed build script for releases." }
     }
 }
 
