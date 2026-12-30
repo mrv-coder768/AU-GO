@@ -136,13 +136,15 @@ AU GO has undergone automated testing, manual functional testing and developer-r
 
 ### Automated Testing
 
+[CI run 52716372028](https://github.com/mrv-coder768/AU-GO/actions/runs/52716372028) at `a0d01a4` verified the following baseline. The [Actions tab](https://github.com/mrv-coder768/AU-GO/actions) shows subsequent runs. These tests cover source code. The published v1.0.0 APKs predate the GPS and demo-label changes.
+
 | Application | Tests Passed |
 |---|---|
-| Student Application | 25/25 |
+| Student Application | 37/37 |
 | Driver Application | 19/19 |
-| Total | 44/44 |
+| Total | 56/56 |
 
-### Manual Functional and Field Testing
+### Manual Functional and Field Testing (developer-reported)
 
 | Test ID | Test Scenario | Result |
 |---|---|---|
@@ -167,12 +169,10 @@ AU GO has undergone automated testing, manual functional testing and developer-r
 
 | Category | Result |
 |---|---|
-| Automated Tests Passed | 44 |
+| Automated Tests Passed at `a0d01a4` | 56 |
 | Manual and Field Tests Passed | 15 |
-| Total Tests Passed | 59 |
 | Reported Failed Tests | 0 |
 | Deferred Tests | 1 |
-| Pass Rate Among Completed Tests | 100% |
 | Android Release Builds | Successful |
 
 The above results represent developer testing and reported field observations. Independent hybrid testing and official scoring by hackathon evaluators are pending.
@@ -195,6 +195,8 @@ For independent verification, see [TESTING.md](TESTING.md) and [release verifica
 </p>
 
 ## Interactive Tracking Demo
+
+The v1.0.0 screenshots below show simulated movement. Demo ETA uses straight-line distance and a fixed 30 km/h speed even where the older APK says “by road”. Live tracking uses OSRM road distance.
 
 <p align="center">
   <img src="WhatsApp%20Image%202026-12-30%20at%2012.33.03%20PM%20(1).jpeg" width="220">

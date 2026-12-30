@@ -2,12 +2,14 @@
 
 ## 1. Testing Summary
 
-| Testing category | Passed |
+Automated baseline at `a0d01a4` from [CI run 52716372028](https://github.com/mrv-coder768/AU-GO/actions/runs/52716372028). Later source changes are tracked in [GitHub Actions](https://github.com/mrv-coder768/AU-GO/actions). Manual checks are reported separately.
+
+| Testing category | Count |
 |---|---:|
-| Student application automated tests | 25 |
+| Student application automated tests | 37 |
 | Driver application automated tests | 19 |
 | Manual and field tests (developer-reported) | 15 |
-| Total reported passes | 59 |
+| Automated tests passed | 56 |
 | Deferred tests | 1 |
 
 ## 2. Automated Testing
@@ -72,7 +74,7 @@ Download the Android applications from:
 
 https://github.com/mrv-coder768/AU-GO/releases/latest
 
-Open the student application and select TRY DEMO to evaluate simulated bus movement, ETA updates and stop progress without requiring an active bus journey.
+Open the student application and select TRY DEMO to evaluate simulated bus movement, ETA updates and stop progress without requiring an active bus journey. Demo distance is straight-line distance at a simulated 30 km/h. The published v1.0.0 APK may still display live GPS and road labels in demo mode.
 
 Authorized driver credentials are required for live driver functionality.
 
