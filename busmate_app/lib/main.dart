@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tracking/geometry.dart';
 import 'tracking/live_fix.dart';
+import 'tracking/campus_path.dart';
 import 'tracking/trip_snapshot.dart';
 import 'tracking/tracking_labels.dart';
 export 'tracking/geometry.dart';
@@ -367,7 +368,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       final restoredStop =
           restoreStopId != null &&
-              loadedStops.any((s) => s['id'].toString() == restoreStopId)
+              loadedStops.any((s) => s != loadedStops.last && s['id'].toString() == restoreStopId)
           ? restoreStopId
           : null;
 
@@ -633,7 +634,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
                                 color: navy,
                               ),
                             ),
-                            items: stops.map((stop) {
+                            items: stops.where((s) => s != stops.last).map((stop) {
                               return DropdownMenuItem(
                                 value: stop['id'].toString(),
                                 child: Text(
@@ -752,7 +753,6 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   Timer? refreshTimer;
 
   LatLng? busPosition;
-  LatLng? previousBusPosition;
 
   String? lastUpdated;
   String? locationError;
@@ -768,9 +768,6 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
   final Set<String> crossedStopIds = {};
 
-  static const double stopCrossingRadiusMeters = 200;
-  static const double stopCurrentPositionRadiusMeters = 150;
-
   static const double fallbackSpeedKmh = 20;
 
   String? activeTrip;
@@ -780,6 +777,8 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   void selectTrip(String? id) {
     if (activeTrip == id) return;
     activeTrip = id;
+    inbound?.reset();
+    routeLinePoints = inbound?.points ?? orderedPositions;
     crossedStopIds.clear();
     lastProcessedGpsAt = null;
     lastUpdated = null;
@@ -806,9 +805,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   String? routeLineError;
 
   bool fullRouteRequestInProgress = false;
-  LatLng? lastFullRouteRequestPosition;
+  CampusPath? inbound;
   DateTime? lastFullRouteRequestAt;
-  String? lastFullRouteSignature;
+  late final List<LatLng> orderedPositions = trackingStops.map(stopPosition).whereType<LatLng>().toList();
 
   static const LatLng defaultCenter = LatLng(17.43, 78.65);
 
@@ -816,6 +815,10 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   void initState() {
     super.initState();
 
+    if (!widget.demoMode) {
+      routeLinePoints = orderedPositions;
+      routeLineError = 'Pickup order shown while the road route loads.';
+    }
     loadBusLocation();
 
     refreshTimer = Timer.periodic(
@@ -887,34 +890,33 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     final lastAt = lastProcessedGpsAt;
     if (lastAt != null && !recordedAt.isAfter(lastAt)) return;
 
-    final previous = previousBusPosition;
-    final elapsed = lastAt == null ? null : recordedAt.difference(lastAt);
-    bool progressChanged = false;
-
-    // Independently check valid stops so joining a journey mid-route works.
-    // Proximity remains an estimate, not proof of road order or boarding.
-    for (final stop in trackingStops) {
-      final id = stop['id'].toString();
-      if (crossedStopIds.contains(id)) continue;
-      final position = stopPosition(stop);
-      if (position == null) continue;
-
-      if (hasReachedStop(
-        position,
-        currentPosition,
-        previous: previous,
-        elapsed: elapsed,
-        currentRadiusMeters: stopCurrentPositionRadiusMeters,
-        segmentRadiusMeters: stopCrossingRadiusMeters,
-      )) {
-        progressChanged = crossedStopIds.add(id) || progressChanged;
+    final path = inbound;
+    if (path != null) {
+      path.advance(currentPosition, orderedPositions.last,
+          elapsed: lastAt == null ? null : recordedAt.difference(lastAt));
+      applyProgress(path);
+    } else {
+      // Before the road is loaded only advance at a known stop.
+      for (int i = 0; i < trackingStops.length; i++) {
+        final position = stopPosition(trackingStops[i]);
+        if (position != null && calculateDistanceKm(position, currentPosition) <= 0.07) {
+          final complete = i == trackingStops.length - 1;
+          final count = complete ? i + 1 : i;
+          for (final stop in trackingStops.take(count)) {
+            crossedStopIds.add(stop['id'].toString());
+          }
+          routeLinePoints = orderedPositions.skip(crossedStopIds.length).toList();
+          break;
+        }
       }
     }
-
-    previousBusPosition = currentPosition;
     lastProcessedGpsAt = recordedAt;
-    if (mounted && progressChanged) {
-      setState(() {});
+  }
+
+  void applyProgress(CampusPath path) {
+    routeLinePoints = path.remaining;
+    for (final stop in trackingStops.take(path.passed)) {
+      crossedStopIds.add(stop['id'].toString());
     }
   }
   // --------------------------------------------------
@@ -1085,83 +1087,22 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   // FULL REMAINING ROAD ROUTE
   // --------------------------------------------------
 
-  Future<void> loadFullRouteLine(LatLng currentBusPosition) async {
-    final generation = routeGeneration;
-    final upcomingStops = trackingStops
-        .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
-        .toList();
-
-    if (upcomingStops.isEmpty) {
-      if (!mounted || generation != routeGeneration) return;
-
-      setState(() {
-        routeLinePoints = [];
-        routeLineError = null;
-      });
-
-      lastFullRouteSignature = '';
+  Future<void> loadFullRouteLine() async {
+    if (fullRouteRequestInProgress || inbound != null) return;
+    if (orderedPositions.length != trackingStops.length || orderedPositions.length < 2) {
+      routeLineError = 'Route coordinates unavailable.';
       return;
     }
-
-    final signature = upcomingStops
-        .map((stop) => stop['id'].toString())
-        .join('|');
-
-    final stopsChanged = signature != lastFullRouteSignature;
-
-    if (stopsChanged && routeLinePoints.isNotEmpty && mounted) {
-      setState(() {
-        routeLinePoints = [];
-        routeLineError = null;
-      });
-    }
-
-    final stopPositions = <LatLng>[];
-
-    for (final stop in upcomingStops) {
-      final position = stopPosition(stop);
-
-      if (position == null) {
-        if (!mounted || generation != routeGeneration) return;
-
-        setState(() {
-          routeLinePoints = [];
-          routeLineError = 'Some route stops do not have GPS coordinates.';
-        });
-
-        return;
-      }
-
-      stopPositions.add(position);
-    }
-
     final now = DateTime.now();
-
-    final movedEnough =
-        lastFullRouteRequestPosition == null ||
-        calculateDistanceKm(
-              lastFullRouteRequestPosition!,
-              currentBusPosition,
-            ) >=
-            0.15;
-
-    final needsRefresh =
-        lastFullRouteRequestAt == null ||
-        now.difference(lastFullRouteRequestAt!) >= const Duration(seconds: 60);
-
-    if (!movedEnough && !needsRefresh && !stopsChanged) return;
-    if (fullRouteRequestInProgress) return;
-
+    if (lastFullRouteRequestAt != null &&
+        now.difference(lastFullRouteRequestAt!) < const Duration(seconds: 45)) return;
     fullRouteRequestInProgress = true;
-
-    lastFullRouteRequestPosition = currentBusPosition;
     lastFullRouteRequestAt = now;
-    lastFullRouteSignature = signature;
 
     try {
-      final waypoints = <LatLng>[currentBusPosition, ...stopPositions];
-
-      final coordinates = waypoints
+      // Always route from the first pickup through the ordered stops to campus.
+      // The changing GPS position is never a waypoint in the inbound path.
+      final coordinates = orderedPositions
           .map((point) => '${point.longitude},${point.latitude}')
           .join(';');
 
@@ -1210,32 +1151,24 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         }
       }
 
-      if (!mounted || generation != routeGeneration) return;
+      if (!mounted) return;
 
-      final currentSignature = trackingStops
-          .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
-          .map((stop) => stop['id'].toString())
-          .join('|');
-
-      if (currentSignature != signature) return;
-
+      final path = CampusPath(points, orderedPositions);
+      final current = busPosition;
+      if (current != null) {
+        path.advance(current, orderedPositions.last);
+      }
       setState(() {
-        routeLinePoints = points;
+        inbound = path;
+        applyProgress(path);
         routeLineError = null;
       });
-    } catch (e) {
-      if (!mounted || generation != routeGeneration) return;
-
-      final currentSignature = trackingStops
-          .where((stop) => !crossedStopIds.contains(stop['id'].toString()))
-          .map((stop) => stop['id'].toString())
-          .join('|');
-
-      if (currentSignature == signature) {
-        setState(() {
-          routeLineError = 'Road map temporarily unavailable.';
-        });
-      }
+      if (current != null) unawaited(loadRoadRoute(current));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        routeLineError = 'Approximate pickup order only. Retrying the road route.';
+      });
     } finally {
       fullRouteRequestInProgress = false;
     }
@@ -1252,11 +1185,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       expiry?.cancel();
       routeGeneration++;
       lastRouteRequestAt = null;
-      lastFullRouteRequestAt = null;
       roadRouteError = null;
-      routeLineError = null;
       busPosition = null;
-      previousBusPosition = null;
+
       busSpeedKmh = null;
       trackingActive = false;
       loadingLocation = false;
@@ -1266,7 +1197,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       roadRoutePoints = [];
       routeLoading = false;
 
-      routeLinePoints = [];
+      routeLinePoints = inbound?.remaining ?? orderedPositions.skip(crossedStopIds.length).toList();
     });
   }
 
@@ -1289,7 +1220,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
     if (demoTick > totalSteps) {
       demoTick = 0;
       crossedStopIds.clear();
-      previousBusPosition = null;
+
       lastProcessedGpsAt = null;
     }
 
@@ -1335,6 +1266,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       await loadDemoLocation();
       return;
     }
+    unawaited(loadFullRouteLine());
     if (requestInProgress) return;
 
     requestInProgress = true;
@@ -1400,7 +1332,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       }
 
       unawaited(loadRoadRoute(newPosition));
-      unawaited(loadFullRouteLine(newPosition));
+
     } catch (e) {
       if (!mounted) return;
       clearBusLocation('Location unavailable. Retrying automatically.');
@@ -1412,6 +1344,35 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
   // --------------------------------------------------
   // MAP STOP MARKERS
   // --------------------------------------------------
+
+  List<Marker> directionMarkers() {
+    final markers = <Marker>[];
+    double distance = 0;
+    double target = 300;
+    for (int i = 1; i < routeLinePoints.length; i++) {
+      final a = routeLinePoints[i - 1], b = routeLinePoints[i];
+      final length = calculateDistanceKm(a, b) * 1000;
+      if (length <= 0) continue;
+      while (target <= distance + length && markers.length < 45) {
+        final f = (target - distance) / length;
+        final angle = atan2((b.longitude - a.longitude) * cos(a.latitude * pi / 180),
+                            b.latitude - a.latitude);
+        markers.add(Marker(
+          point: LatLng(a.latitude + f * (b.latitude - a.latitude),
+              a.longitude + f * (b.longitude - a.longitude)),
+          width: 18, height: 18,
+          child: IgnorePointer(child: DecoratedBox(
+            decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xff123f82)),
+            child: Transform.rotate(angle: angle,
+              child: const Icon(Icons.keyboard_arrow_up, size: 18, color: Colors.white)),
+          )),
+        ));
+        target += 750;
+      }
+      distance += length;
+    }
+    return markers;
+  }
 
   List<Marker> buildStopMarkers() {
     final markers = <Marker>[];
@@ -1649,6 +1610,10 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
             const SizedBox(height: 12),
             const LinearProgressIndicator(color: navy, minHeight: 2),
           ],
+          if (routeLineError != null) ...[
+            const SizedBox(height: 8),
+            Text(routeLineError!, style: const TextStyle(color: orange, fontSize: 11)),
+          ],
           if (roadRouteError != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -1710,7 +1675,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final center = busPosition ?? defaultCenter;
+    final center = busPosition ?? selectedStopPosition ?? defaultCenter;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7F9),
@@ -1723,7 +1688,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
             Text(
-              labels.subtitle,
+              widget.demoMode ? labels.subtitle : 'PICKUPS  →  ANURAG UNIVERSITY',
               style: const TextStyle(
                 fontSize: 9,
                 letterSpacing: 1,
@@ -1733,6 +1698,16 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Show route to campus',
+            icon: const Icon(Icons.route_outlined),
+            onPressed: orderedPositions.length < 2 ? null : () {
+              mapController.fitCamera(CameraFit.coordinates(
+                coordinates: orderedPositions,
+                padding: const EdgeInsets.fromLTRB(34, 48, 34, 78),
+              ));
+            },
+          ),
           IconButton(
             tooltip: widget.demoMode ? 'Advance demo' : 'Refresh location',
             onPressed: loadBusLocation,
@@ -1748,7 +1723,12 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
               children: [
                 FlutterMap(
                   mapController: mapController,
-                  options: MapOptions(initialCenter: center, initialZoom: 13),
+                  options: MapOptions(
+                    initialCenter: center, initialZoom: 13,
+                    initialCameraFit: orderedPositions.length < 2 ? null : CameraFit.coordinates(
+                      coordinates: orderedPositions, padding: const EdgeInsets.fromLTRB(34, 48, 34, 78),
+                    ),
+                  ),
                   children: [
                     TileLayer(
                       urlTemplate:
@@ -1756,18 +1736,22 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
                       userAgentPackageName: 'com.example.busmate_app',
                     ),
 
+                    if (inbound != null && inbound!.metres > 0 && trackingActive)
+                      PolylineLayer(polylines: [
+                        Polyline(points: inbound!.points, strokeWidth: 4, color: const Color(0xff99aab8)),
+                      ]),
                     if (routeLinePoints.length >= 2)
                       PolylineLayer(
                         polylines: [
                           Polyline(
                             points: routeLinePoints,
                             strokeWidth: 5,
-                            color: navy,
+                            color: const Color(0xff123f82),
                           ),
                         ],
                       ),
 
-                    if (roadRoutePoints.length >= 2)
+                    if (widget.demoMode && roadRoutePoints.length >= 2)
                       PolylineLayer(
                         polylines: [
                           Polyline(
@@ -1780,6 +1764,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
                     MarkerLayer(
                       markers: [
+                        ...directionMarkers(),
                         ...buildStopMarkers(),
 
                         if (busPosition != null)
