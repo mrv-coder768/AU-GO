@@ -183,3 +183,17 @@ The above results represent developer testing and reported field observations. I
 The current pilot testing scope is strictly limited to **Bus No. 18**.
 
 Although the system contains configurations for buses 11, 18, 44, 56 and 63, the remaining
+
+## Application Screenshots
+
+<p align="center">
+  <img src="WhatsApp%20Image%202026-12-30%20at%2012.33.00%20PM%20(1).jpeg" width="220">
+  <img src="WhatsApp%20Image%202026-12-30%20at%2012.33.01%20PM%20(2).jpeg" width="220">
+</p>
+
+## Interactive Tracking Demo
+
+<p align="center">
+  <img src="WhatsApp%20Image%202026-12-30%20at%2012.33.03%20PM%20(1).jpeg" width="220">
+  <img src="WhatsApp%20Image%202026-12-30%20at%2012.33.03%20PM.jpeg" width="220">
+</p>
