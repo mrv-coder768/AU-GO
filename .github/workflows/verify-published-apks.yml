@@ -1,0 +1,27 @@
+name: Verify published Android APKs
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download published v1.0.0 assets
+        run: |
+          curl --fail --location --retry 3 --output AU-GO-Student.apk https://github.com/mrv-coder768/AU-GO/releases/download/v1.0.0/AU-GO-Student.apk
+          curl --fail --location --retry 3 --output AU-GO-Driver.apk https://github.com/mrv-coder768/AU-GO/releases/download/v1.0.0/AU-GO-Driver.apk
+          printf '%s\n' 'd1c1141c7e03a1cf68060f9249ae225556d2b6a0332468f340a5d890de8deb12  AU-GO-Student.apk' '65bcd1571ef3e453439fc3d14d4a9795d1e4494e613d96010845f05b37ebb2cb  AU-GO-Driver.apk' | sha256sum -c -
+      - name: Verify Android signatures and certificates
+        shell: bash
+        run: |
+          signer="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$signer"
+          "$signer" verify --verbose --print-certs AU-GO-Student.apk
+          "$signer" verify --verbose --print-certs AU-GO-Driver.apk
