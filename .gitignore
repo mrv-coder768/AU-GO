@@ -1,0 +1,40 @@
+# Flutter
+**/.dart_tool/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/android/local.properties
+**/.idea/
+
+# Next.js
+**/node_modules/
+**/.next/
+**/out/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Signing credentials
+**/key.properties
+**/*.jks
+**/*.keystore
+
+# Private service account credentials
+**/service-account*.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local backups and APKs
+**/main_backup.txt
+**/*.apk
+**/*.aab
+**/main_backup.dart
+
+**/main_backup_*.txt
+student_before_demo_backup.txt
+busmate-driver/

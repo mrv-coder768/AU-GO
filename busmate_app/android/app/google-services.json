@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "16963185148",
+    "project_id": "busmate-a34b2",
+    "storage_bucket": "busmate-a34b2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:16963185148:android:e59aef03479771f55faa79",
+        "android_client_info": {
+          "package_name": "com.example.busmate_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBm50NpP-BeeHPUzgde2nYDU7uJ5VyO9UY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
