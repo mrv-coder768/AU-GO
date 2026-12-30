@@ -1,4 +1,5 @@
 # AU GO — Smart University Bus Tracking System
+[![AU GO Automated Tests](https://github.com/mrv-coder768/AU-GO/actions/workflows/flutter-tests.yml/badge.svg)](https://github.com/mrv-coder768/AU-GO/actions/workflows/flutter-tests.yml)
 
 **Track Smart. Travel Better.**
 
