@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tracking/geometry.dart';
 import 'tracking/live_fix.dart';
+import 'tracking/trip_snapshot.dart';
 import 'tracking/tracking_labels.dart';
 export 'tracking/geometry.dart';
 
@@ -48,32 +49,10 @@ Future<void> main() async {
     return;
   }
 
-  await Firebase.initializeApp();
-
   await Supabase.initialize(
     url: supabaseUrl,
     publishableKey: supabasePublishableKey,
   );
-
-  final messaging = FirebaseMessaging.instance;
-
-  await messaging.requestPermission(alert: true, badge: true, sound: true);
-
-  try {
-    final token = await messaging.getToken();
-    debugPrint('AU GO FCM token available: ${token?.isNotEmpty == true}');
-  } catch (e) {
-    debugPrint('FCM TOKEN ERROR: $e');
-  }
-
-  messaging.onTokenRefresh.listen((_) {
-    debugPrint('AU GO FCM token refreshed');
-  });
-
-  FirebaseMessaging.onMessage.listen((message) {
-    debugPrint('AU GO NOTIFICATION RECEIVED');
-  });
-
   runApp(const BusMateApp());
 }
 
@@ -254,6 +233,15 @@ class _StudentHomePageState extends State<StudentHomePage> {
   bool loadingBuses = true;
   bool loadingStops = false;
   bool registeringDevice = false;
+  bool wantsAlerts = false;
+  bool refreshing = false;
+  StreamSubscription<RemoteMessage>? foregroundMessages;
+
+  @override
+  void dispose() {
+    foregroundMessages?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -262,6 +250,9 @@ class _StudentHomePageState extends State<StudentHomePage> {
   }
 
   Future<void> loadBuses() async {
+    if (refreshing || registeringDevice || loadingStops) return;
+    refreshing = true;
+    if (mounted) setState(() => loadingBuses = true);
     try {
       final prefs = await SharedPreferences.getInstance();
 
@@ -271,13 +262,20 @@ class _StudentHomePageState extends State<StudentHomePage> {
       final response = await supabase
           .from('buses')
           .select('bus_id')
-          .eq('is_active', true);
+          .eq('is_active', true).timeout(const Duration(seconds: 12));
 
       final result = response
           .map<String>((row) => row['bus_id'].toString())
           .toList();
 
-      result.sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+      result.sort((a, b) {
+        final left = int.tryParse(a);
+        final right = int.tryParse(b);
+        if (left == null && right == null) return a.compareTo(b);
+        if (left == null) return 1;
+        if (right == null) return -1;
+        return left.compareTo(right);
+      });
 
       if (!mounted) return;
 
@@ -288,6 +286,9 @@ class _StudentHomePageState extends State<StudentHomePage> {
       setState(() {
         buses = result;
         selectedBus = restoreBus;
+        selectedStop = null;
+        stops = [];
+        routeError = null;
         loadingBuses = false;
       });
 
@@ -302,13 +303,16 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       setState(() {
         loadingBuses = false;
-        routeError = 'Unable to load buses: $e';
+        routeError = 'Check your connection and try again.';
       });
+    } finally {
+      refreshing = false;
     }
   }
 
   Future<void> onBusSelected(String? busId, {String? restoreStopId}) async {
-    if (busId == null) return;
+    if (busId == null || loadingStops || registeringDevice) return;
+    setState(() => loadingStops = true);
 
     final prefs = await SharedPreferences.getInstance();
 
@@ -318,6 +322,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
       await prefs.remove(savedStopKey);
     }
 
+    if (!mounted) return;
     setState(() {
       selectedBus = busId;
       selectedStop = null;
@@ -332,7 +337,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
           .select('id')
           .eq('route_number', busId)
           .eq('is_active', true)
-          .maybeSingle();
+          .maybeSingle().timeout(const Duration(seconds: 12));
 
       if (route == null) {
         throw Exception('No active route found for Bus $busId.');
@@ -345,7 +350,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
           )
           .eq('route_id', route['id'])
           .eq('is_active', true)
-          .order('stop_order');
+          .order('stop_order').timeout(const Duration(seconds: 12));
 
       if (!mounted) return;
 
@@ -377,7 +382,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       setState(() {
         loadingStops = false;
-        routeError = e.toString().replaceFirst('Exception: ', '');
+        routeError = 'Unable to load stops. Select the bus again to retry.';
       });
     }
   }
@@ -387,7 +392,22 @@ class _StudentHomePageState extends State<StudentHomePage> {
     required String stopId,
   }) async {
     try {
-      final token = await FirebaseMessaging.instance.getToken();
+      await Firebase.initializeApp().timeout(const Duration(seconds: 6));
+      final messaging = FirebaseMessaging.instance;
+      final permission = await messaging.requestPermission();
+      if (permission.authorizationStatus != AuthorizationStatus.authorized &&
+          permission.authorizationStatus != AuthorizationStatus.provisional) {
+        throw StateError('Notifications unavailable');
+      }
+      if (!mounted) return false;
+      foregroundMessages ??= FirebaseMessaging.onMessage.listen((message) {
+        if (!mounted) return;
+        final body = message.notification?.body;
+        if (body != null && body.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(body)));
+        }
+      });
+      final token = await messaging.getToken().timeout(const Duration(seconds: 8));
 
       if (token == null || token.isEmpty) {
         throw Exception('Firebase device token is unavailable.');
@@ -396,9 +416,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
       final response = await supabase.functions.invoke(
         'register-student-device',
         body: {'device_token': token, 'bus_id': busId, 'stop_id': stopId},
-      );
-
-      debugPrint('AU GO registration status: ${response.status}');
+      ).timeout(const Duration(seconds: 10));
 
       if (response.status != 200) {
         throw Exception('Registration failed. HTTP ${response.status}');
@@ -412,13 +430,13 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
       return true;
     } catch (e) {
-      debugPrint('AU GO DEVICE REGISTRATION ERROR: $e');
+
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Notification registration failed: $e'),
-            duration: const Duration(seconds: 5),
+          const SnackBar(
+            content: Text('Pickup alerts unavailable. You can still track the bus.'),
+            duration: Duration(seconds: 5),
           ),
         );
       }
@@ -439,26 +457,26 @@ class _StudentHomePageState extends State<StudentHomePage> {
 
     if (registeringDevice) return;
 
-    setState(() => registeringDevice = true);
-
-    await registerStudentDevice(busId: selectedBus!, stopId: selectedStop!);
-
-    if (!mounted) return;
-
-    setState(() => registeringDevice = false);
-
-    final selected = stops.firstWhere(
-      (s) => s['id'].toString() == selectedStop,
-    );
+    final bus = selectedBus!;
+    final stop = selectedStop!;
+    final route = List<Map<String, dynamic>>.of(stops);
+    final selection = route.where((s) => s['id'].toString() == stop);
+    if (selection.isEmpty || loadingStops || refreshing) return;
+    if (wantsAlerts) {
+      setState(() => registeringDevice = true);
+      unawaited(registerStudentDevice(busId: bus, stopId: stop).whenComplete(() {
+        if (mounted) setState(() => registeringDevice = false);
+      }));
+    }
 
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => BusTrackingPage(
-          busId: selectedBus!,
-          stopName: selected['stop_name'].toString(),
-          stops: stops,
-          selectedStopId: selectedStop!,
+          busId: bus,
+          stopName: selection.first['stop_name'].toString(),
+          stops: route,
+          selectedStopId: stop,
         ),
       ),
     );
@@ -467,7 +485,7 @@ class _StudentHomePageState extends State<StudentHomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: !(const bool.fromEnvironment('AU_GO_DEMO')) ? null : FloatingActionButton.extended(
         backgroundColor: navy,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.play_circle_outline),
@@ -747,10 +765,11 @@ class _StudentHomePageState extends State<StudentHomePage> {
                       ),
                     ),
                     const SizedBox(height: 18),
-                    const Text(
-                      'Get notified about your bus arrival and pickup stop.',
-                      style: TextStyle(color: muted, fontSize: 12),
-                      textAlign: TextAlign.center,
+                    CheckboxListTile(
+                      title: const Text('Register this device for pickup alerts'),
+                      subtitle: const Text('Shares your notification token and stop. Unchecking does not cancel earlier registrations.'),
+                      value: wantsAlerts,
+                      onChanged: registeringDevice ? null : (v) => setState(() => wantsAlerts = v ?? false),
                     ),
                   ],
                 ),
@@ -1111,7 +1130,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       if (nextUpcomingStop?['id'].toString() == targetId) {
         setState(() {
-          roadRouteError = e.toString().replaceFirst('Exception: ', '');
+          roadRouteError = 'Road ETA is temporarily unavailable.';
           routeLoading = false;
         });
       }
@@ -1272,7 +1291,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       if (currentSignature == signature) {
         setState(() {
-          routeLineError = e.toString().replaceFirst('Exception: ', '');
+          routeLineError = 'Road map temporarily unavailable.';
         });
       }
     } finally {
@@ -1380,7 +1399,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
     try {
       const timeout = Duration(seconds: 8);
-      final trip = await supabase.from('trips').select('id')
+      final trip = await supabase.from('trips').select('id, bus_locations(latitude, longitude, speed, recorded_at)')
           .eq('bus_id', widget.busId).eq('status', 'active')
           .maybeSingle().timeout(timeout);
       if (!mounted) return;
@@ -1390,11 +1409,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
         clearBusLocation('No active trip for Bus ${widget.busId}.');
         return;
       }
-      final response = await supabase.from('bus_locations')
-          .select('latitude, longitude, speed, recorded_at')
-          .eq('trip_id', id).order('recorded_at', ascending: false)
-          .limit(1).maybeSingle().timeout(timeout);
-      if (!mounted) return;
+      final response = tripFix(trip?['bus_locations']);
       if (response == null) {
         clearBusLocation('Trip started. Waiting for the first GPS update.');
         return;
@@ -1430,7 +1445,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
 
       setState(() {
         busPosition = newPosition;
-        busSpeedKmh = speedMps == null || speedMps < 0 ? null : speedMps * 3.6;
+        busSpeedKmh = speedMps == null || !speedMps.isFinite || speedMps < 0 ? null : speedMps * 3.6;
         lastUpdated = recordedAt.toIso8601String();
         trackingActive = true;
         loadingLocation = false;
@@ -1556,7 +1571,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
       headline = widget.demoMode ? 'Preparing demo' : 'Waiting for bus GPS';
       supporting = widget.demoMode
           ? 'Waiting for the simulated route.'
-          : 'The next stop will appear when live GPS is available.';
+          : locationError ?? 'The next stop will appear when live GPS is available.';
     } else if (nextStop == null) {
       headline = 'Route completed';
       supporting = 'The bus has crossed all route stops.';
@@ -1610,7 +1625,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            nextName ?? 'All stops completed',
+            busPosition == null ? widget.stopName : (nextName ?? 'All stops completed'),
             style: const TextStyle(
               color: navy,
               fontSize: 21,
@@ -1896,7 +1911,17 @@ class _BusTrackingPageState extends State<BusTrackingPage> {
                 ),
 
                 // MAP LEGEND
-                Positioned(left: 12, bottom: 12, child: buildMapLegend()),
+                Positioned(left: 12, right: 72, bottom: 28, child: buildMapLegend()),
+                const Positioned(
+                  bottom: 0, left: 0,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      child: Text('© OpenStreetMap contributors', style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                ),
 
                 // RECENTER BUTTON
                 Positioned(
