@@ -812,7 +812,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
   Timer? expiry;
   int routeGeneration = 0;
 
-  void selectTrip(String? id) {
+  String progressKey(String id) => 'au_go_progress_${widget.busId}_$id';
+
+  Future<void> selectTrip(String? id) async {
     if (activeTrip == id) return;
     activeTrip = id;
     inbound?.reset();
@@ -822,6 +824,23 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
     lastUpdated = null;
     hasCenteredMap = false;
     clearBusLocation('Waiting for a GPS fix.');
+    if (id == null || id.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || activeTrip != id) return;
+    final count = (prefs.getInt(progressKey(id)) ?? 0).clamp(0, trackingStops.length).toInt();
+    setState(() {
+      crossedStopIds.addAll(trackingStops.take(count).map((s) => s['id'].toString()));
+      routeLinePoints = orderedPositions.skip(count).toList();
+    });
+  }
+
+  Future<void> saveProgress() async {
+    final id = activeTrip;
+    if (widget.demoMode || id == null || id.isEmpty) return;
+    final count = crossedStopIds.length;
+    final prefs = await SharedPreferences.getInstance();
+    final key = progressKey(id);
+    if (count > (prefs.getInt(key) ?? 0)) await prefs.setInt(key, count);
   }
 
   // ETA ROUTING
@@ -1204,6 +1223,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
         applyProgress(path);
         routeLineError = null;
       });
+      unawaited(saveProgress().catchError((Object _) {}));
       if (current != null) unawaited(loadRoadRoute(current));
     } catch (_) {
       if (!mounted) return;
@@ -1321,7 +1341,8 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
           .maybeSingle().timeout(timeout);
       if (!mounted || generation != screenGeneration) return;
       final id = trip?['id']?.toString();
-      selectTrip(id);
+      await selectTrip(id);
+      if (!mounted || generation != screenGeneration) return;
       if (id == null || id.isEmpty) {
         clearBusLocation('No active trip for Bus ${widget.busId}.');
         return;
@@ -1366,6 +1387,7 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
       expiry?.cancel();
       expiry = Timer(ttl, () => clearBusLocation('Waiting for fresh GPS.'));
       updateStopProgress(newPosition, recordedAt);
+      unawaited(saveProgress().catchError((Object _) {}));
 
       if (!mounted) return;
 
@@ -1522,11 +1544,14 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
     String headline;
     String supporting;
 
-    if (busPosition == null) {
+    if (nextStop == null && (activeTrip != null || widget.demoMode)) {
+      headline = 'Destination reached';
+      supporting = 'The bus has completed the route.';
+    } else if (busPosition == null) {
       headline = widget.demoMode ? 'Preparing demo' : 'Waiting for bus GPS';
       supporting = widget.demoMode
           ? 'Waiting for the simulated route.'
-          : locationError ?? 'The next stop will appear when live GPS is available.';
+          : locationError ?? 'Next stop is based on last known trip progress.';
     } else if (nextStop == null) {
       headline = 'Route completed';
       supporting = 'The bus has crossed all route stops.';
@@ -1583,7 +1608,9 @@ class _BusTrackingPageState extends State<BusTrackingPage> with WidgetsBindingOb
           ),
           const SizedBox(height: 12),
           Text(
-            busPosition == null ? widget.stopName : (nextName ?? 'All stops completed'),
+            activeTrip == null && !widget.demoMode && busPosition == null
+                ? 'Waiting for active trip'
+                : (nextName ?? 'Destination reached'),
             style: const TextStyle(
               color: navy,
               fontSize: 21,
