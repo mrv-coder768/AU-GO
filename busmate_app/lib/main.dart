@@ -366,6 +366,23 @@ class _StudentHomePageState extends State<StudentHomePage> {
       if (!mounted) return;
 
       final loadedStops = List<Map<String, dynamic>>.from(stopResponse);
+      if (busId == '18') {
+        int rank(Map<String, dynamic> stop) {
+          final name = stop['stop_name'].toString().trim().toUpperCase();
+          if (name.contains('LB NAGAR')) return 0;
+          if (name == 'RR COURT') return 1;
+          if (name == 'WHITE HOUSE') return 2;
+          if (name.contains('ASTHALAKSHMI')) return 3;
+          if (name.contains('UPPAL')) return 4;
+          if (name == 'COLLEGE CAMPUS') return 5;
+          return -1;
+        }
+        final ranks = loadedStops.map(rank).toSet();
+        if (loadedStops.length != 6 || ranks.length != 6 || ranks.contains(-1)) {
+          throw StateError('Unexpected Bus 18 morning stops');
+        }
+        loadedStops.sort((a, b) => rank(a).compareTo(rank(b)));
+      }
 
       final restoredStop =
           restoreStopId != null &&
