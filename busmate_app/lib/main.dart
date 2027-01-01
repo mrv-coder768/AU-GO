@@ -449,46 +449,6 @@ class _StudentHomePageState extends State<StudentHomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: !(const bool.fromEnvironment('AU_GO_DEMO')) ? null : FloatingActionButton.extended(
-        backgroundColor: navy,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.play_circle_outline),
-        label: const Text('TRY DEMO'),
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const BusTrackingPage(
-                demoMode: true,
-                busId: 'DEMO',
-                stopName: 'Demo Pickup',
-                selectedStopId: 'demo-2',
-                stops: [
-                  {
-                    'id': 'demo-1',
-                    'stop_name': 'Demo Start',
-                    'latitude': 17.430,
-                    'longitude': 78.650,
-                  },
-                  {
-                    'id': 'demo-2',
-                    'stop_name': 'Demo Pickup',
-                    'latitude': 17.436,
-                    'longitude': 78.655,
-                  },
-                  {
-                    'id': 'demo-3',
-                    'stop_name': 'Demo Destination',
-                    'latitude': 17.442,
-                    'longitude': 78.660,
-                  },
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-
       body: SafeArea(
         child: loadingBuses
             ? const Center(child: CircularProgressIndicator(color: navy))
